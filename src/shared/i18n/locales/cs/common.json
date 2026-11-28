@@ -1181,6 +1181,7 @@
       "mixedValues": "Různé",
       "bulkAria": "Nastavit vše – {{name}}",
       "someOffline": "Některé klapky jsou v Home Assistantu nedostupné.",
+      "someLocked": "Klapky, které řídí Automatika, se nezmění.",
       "legend": "Klapky",
       "done": "Hotovo",
       "name": "Název skupiny",
@@ -1396,7 +1397,7 @@
   },
   "automatic": {
     "title": "Automatika",
-    "description": "Automatické řízení podle CO₂ (LUFTaTOR Algo CO2): místnosti, parametry a co algoritmus dělá. Běží tam, kde plán nemá žádný režim, a v čase s režimem Automatika.",
+    "description": "Automatické řízení podle CO₂ (LUFTaTOR Algo CO2): místnosti, parametry a co algoritmus dělá. Jakmile je nastavená aspoň jedna místnost, běží tam, kde plán nemá žádný režim, a v čase s režimem Automatika.",
     "actions": {
       "save": "Uložit"
     },

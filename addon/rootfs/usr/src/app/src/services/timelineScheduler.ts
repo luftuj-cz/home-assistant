@@ -36,6 +36,7 @@ import { getEffectiveMin, type HruService } from "../features/hru/hru.service.js
 import { LANGUAGE_SETTING_KEY, type TimelineMode, type TimelineOverride } from "../types/index.js";
 import type { SettingsRepository } from "../features/settings/settings.repository.js";
 import { INFINITE_BOOST_DURATION_MINUTES } from "../constants.js";
+import { Mutex } from "../utils/mutex.js";
 
 /**
  * "fallback" is the automatic safe state: distinct from "manual" so the
@@ -112,6 +113,11 @@ export class TimelineScheduler {
    * leaving and re-entering the condition writes it again.
    */
   private safeStateApplied = false;
+  /**
+   * One evaluation at a time. The 10 s tick, the routes, MQTT commands and commissioning all evaluate; without this
+   * an automatic run still writing valves could overwrite a boost that applied meanwhile.
+   */
+  private readonly evaluation = new Mutex();
   /**
    * Set while a stored custom override cannot apply and the season schedule
    * runs in its place. Reported once per occurrence, and exposed so the
@@ -240,7 +246,11 @@ export class TimelineScheduler {
     await this.executeScheduledEventInternal(true);
   }
 
-  private async executeScheduledEventInternal(throwOnApplyError: boolean): Promise<void> {
+  private executeScheduledEventInternal(throwOnApplyError: boolean): Promise<void> {
+    return this.evaluation.runExclusive(() => this.evaluate(throwOnApplyError));
+  }
+
+  private async evaluate(throwOnApplyError: boolean): Promise<void> {
     await this.reportValveStates();
 
     const activePayload = await this.resolveActiveEvent();
@@ -352,7 +362,12 @@ export class TimelineScheduler {
     if (customPayload) return customPayload;
 
     const { event, modes } = pickActiveEventWithContext(currentUnitId, nowMinutes, today);
-    if (this.automatic && (!event || isAutomaticModeReference(event.hruConfig?.mode))) {
+    if (this.automatic && event && isAutomaticModeReference(event.hruConfig?.mode)) {
+      return AUTOMATIC_PAYLOAD;
+    }
+    // Time without an event runs automatic control once a room is set up. Until then it behaves as before automatic
+    // control existed, so an update does not turn down a unit nobody has set up for it.
+    if (this.automatic && !event && this.automatic.hasSetUpRooms()) {
       return AUTOMATIC_PAYLOAD;
     }
     if (!event) {

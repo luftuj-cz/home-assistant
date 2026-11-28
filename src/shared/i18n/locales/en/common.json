@@ -280,6 +280,7 @@
       "mixedValues": "Mixed",
       "bulkAria": "Set all – {{name}}",
       "someOffline": "Some valves are unavailable in Home Assistant.",
+      "someLocked": "Valves driven by automatic control stay as they are.",
       "legend": "Valves",
       "done": "Done",
       "name": "Group name",
@@ -1374,7 +1375,7 @@
   },
   "automatic": {
     "title": "Automatic",
-    "description": "Automatic control by CO₂ (LUFTaTOR Algo CO2): rooms, parameters and what the algorithm does. It runs where the schedule has no mode, and during the Automatic mode.",
+    "description": "Automatic control by CO₂ (LUFTaTOR Algo CO2): rooms, parameters and what the algorithm does. Once a room is set up, it runs where the schedule has no mode, and during the Automatic mode.",
     "actions": {
       "save": "Save"
     },

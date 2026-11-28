@@ -31,6 +31,7 @@ describe("scheduler and automatic control", () => {
     tick: ReturnType<typeof vi.fn>;
     deactivate: ReturnType<typeof vi.fn>;
     getReason: ReturnType<typeof vi.fn>;
+    hasSetUpRooms: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(async () => {
@@ -61,6 +62,7 @@ describe("scheduler and automatic control", () => {
       tick: vi.fn(async () => null),
       deactivate: vi.fn(),
       getReason: vi.fn(() => null),
+      hasSetUpRooms: vi.fn(() => true),
     };
     scheduler = new TimelineScheduler(
       { getSnapshot: async () => [], setValue: vi.fn() } as never,
@@ -99,6 +101,15 @@ describe("scheduler and automatic control", () => {
     expect(writeValues).not.toHaveBeenCalled();
   });
 
+  it("leaves an empty schedule as before while no room is set up", async () => {
+    runner.hasSetUpRooms.mockReturnValue(false);
+    await scheduler.executeScheduledEventOrThrow();
+    expect(runner.tick).not.toHaveBeenCalled();
+    // No schedule has ever existed here: the unit is left alone, not turned down to the safe state.
+    expect(writeValues).not.toHaveBeenCalled();
+    expect(scheduler.getActiveState()?.source).toBe("manual");
+  });
+
   it("runs automatic control for an Automatika event", async () => {
     addEvent("@automatic");
     await scheduler.executeScheduledEventOrThrow();
@@ -114,6 +125,8 @@ describe("scheduler and automatic control", () => {
   });
 
   it("applies the safe state once while automatic control cannot run", async () => {
+    addEvent("@automatic");
+    runner.hasSetUpRooms.mockReturnValue(false);
     runner.tick.mockResolvedValue("noRooms");
     runner.getReason.mockReturnValue("noRooms");
     await scheduler.executeScheduledEventOrThrow();
@@ -151,6 +164,34 @@ describe("scheduler and automatic control", () => {
     runner.tick.mockClear();
     await scheduler.executeScheduledEventOrThrow();
     expect(runner.tick).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a boost apply only after a running automatic tick finished", async () => {
+    const order: string[] = [];
+    let resolveTick: (reason: null) => void = vi.fn();
+    runner.tick.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTick = resolve;
+        }),
+    );
+    runner.deactivate.mockImplementation(() => order.push("deactivate"));
+    const first = scheduler.executeScheduledEventOrThrow();
+    await vi.waitFor(() => expect(runner.tick).toHaveBeenCalled());
+    override = {
+      modeId: 1,
+      endTime: new Date(Date.now() + 30 * 60_000).toISOString(),
+      durationMinutes: 30,
+      customConfig: { power: 80, variables: { power: 80 } },
+    };
+    const boost = scheduler.executeScheduledEventOrThrow();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(runner.deactivate).not.toHaveBeenCalled();
+    order.push("tick done");
+    resolveTick(null);
+    await Promise.all([first, boost]);
+    expect(order).toEqual(["tick done", "deactivate"]);
+    expect(writeValues).toHaveBeenCalledWith(expect.objectContaining({ power: 80 }));
   });
 
   it("runs automatic control for an Automatika event of a running custom timeline", async () => {

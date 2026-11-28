@@ -34,6 +34,8 @@ function house(options: { unit?: string; power?: number; rooms: Room[] }) {
   const unit = { power: options.power ?? 20 };
   const co2 = new Map<string, number | null>();
   let hruOnline = true;
+  /** When set, the cached HRU read keeps this time instead of following the clock. */
+  let hruFetchedAt: number | null = null;
 
   const valves = {
     getSnapshot: vi.fn(async () =>
@@ -53,10 +55,9 @@ function house(options: { unit?: string; power?: number; rooms: Room[] }) {
       hruOnline
         ? {
             result: { values: { power: unit.power }, displayValues: {}, variables: [] },
-            fetchedAt: now.getTime(),
+            fetchedAt: hruFetchedAt ?? now.getTime(),
           }
         : null,
-    getReadFailure: () => null,
     getResolvedConfiguration: () => ({
       settings: { unit: options.unit ?? "atrea-am", host: "", port: 502, unitId: 1 },
       unit: { variables: unitVariables(options.unit ?? "atrea-am") },
@@ -97,6 +98,10 @@ function house(options: { unit?: string; power?: number; rooms: Room[] }) {
     journal,
     setHruOnline(value: boolean) {
       hruOnline = value;
+    },
+    /** The monitor stops getting reads: the cache keeps the last one from now on. */
+    freezeHruRead() {
+      hruFetchedAt = now.getTime();
     },
     advance(seconds: number) {
       now = new Date(now.getTime() + seconds * 1000);
@@ -237,6 +242,75 @@ describe("AutomaticRunner", () => {
     // A new engine has no timers yet: the room is not counted above TH2 until Tzone passes again.
     expect(runner.status().branch).not.toBe("th2");
     expect(h.journal).toHaveBeenCalledWith("stop", { source: "boost" }, expect.any(Date));
+  });
+
+  it("keeps running through a short HRU read outage, and stops after a minute without a read", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 700);
+    h.co2.set("sensor.loznice_co2", 600);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    expect(await runner.tick()).toBeNull();
+    h.freezeHruRead();
+    h.advance(30);
+    expect(await runner.tick()).toBeNull();
+    h.advance(40);
+    expect(await runner.tick()).toBe("hruUnavailable");
+  });
+
+  it("unlocks the valves while it cannot run", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 700);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    expect(await runner.tick()).toBeNull();
+    expect(runner.lockedValves()).toHaveLength(2);
+    h.co2.set("sensor.obyvak_co2", null);
+    expect(await runner.tick()).toBe("noReadings");
+    expect(runner.lockedValves()).toEqual([]);
+    expect(runner.status().lockedValves).toEqual([]);
+  });
+
+  it("stops writing once another source takes over mid-run", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 1300);
+    h.co2.set("sensor.loznice_co2", 1300);
+    // Neither position is known, so the first run writes both.
+    h.positions.delete("number.luftator_obyvak");
+    h.positions.delete("number.luftator_loznice");
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    h.valves.setValue.mockImplementationOnce(async (entityId: string, value: number) => {
+      runner.deactivate("boost");
+      return { entity_id: entityId, state: String(value), attributes: {} };
+    });
+    await runner.tick();
+    expect(h.valves.setValue).toHaveBeenCalledTimes(1);
+    expect(h.hru.writeValues).not.toHaveBeenCalled();
+  });
+
+  it("logs a valve it cannot move once, and keeps trying", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 700);
+    // Unavailable in Home Assistant: no position, and every write fails.
+    h.positions.delete("number.luftator_obyvak");
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => {
+      if (entityId === "number.luftator_obyvak") throw new Error("unavailable");
+      return { entity_id: entityId, state: String(value), attributes: {} };
+    });
+    const runner = new runnerModule.AutomaticRunner({ ...h.deps, logger: logger as never });
+    await runFor(runner, h, 30);
+    const tries = h.valves.setValue.mock.calls.filter(([id]) => id === "number.luftator_obyvak");
+    expect(tries).toHaveLength(3);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the valve positions when it stops", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 700);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    await runner.tick();
+    expect(runner.status().rooms[0]?.valves[0]?.position).toBe(0);
+    runner.deactivate("boost");
+    expect(runner.status().rooms[0]?.valves[0]?.position).toBeNull();
   });
 
   it("treats a value unchanged longer than the limit as no reading", async () => {

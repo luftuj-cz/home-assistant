@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useRooms } from "@luftuj/features/automatic/hooks";
 import * as api from "@luftuj/features/timeline/api";
 import { ConfirmDialog } from "@luftuj/features/timeline/components/ConfirmDialog";
 import { EventDialog } from "@luftuj/features/timeline/components/EventDialog";
@@ -365,7 +366,11 @@ export function TimelinePage() {
   );
 
   // Time without a schedule event runs automatic control (Automatika), so an empty active season is not a gap.
+  // Time without an event runs Automatika only once a room is set up; before that the hint would be wrong.
+  const rooms = useRooms();
+  const anyRoomSetUp = rooms.data?.some((room) => room.setUp) ?? false;
   const showEmptyScheduleHint =
+    anyRoomSetUp &&
     !viewingCustom &&
     (activeSeason === undefined ? !unitHasEnabledEvents : activeSeason.enabledEvents === 0);
   const dragAnnouncements = {

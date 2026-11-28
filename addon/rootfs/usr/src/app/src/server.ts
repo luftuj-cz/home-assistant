@@ -200,7 +200,11 @@ app.use(
     logger,
     onRoomsChanged: () => {
       automaticRunner.roomsChanged();
-      void syncAutomaticSensors().then(() => timelineScheduler.executeScheduledEvent());
+      void syncAutomaticSensors()
+        .catch((error: unknown) => {
+          logger.error({ error }, "Automatic control: could not follow the room sensors");
+        })
+        .then(() => timelineScheduler.executeScheduledEvent());
     },
     onParametersChanged: () => automaticRunner.parametersChanged(),
     powerScale: () => automaticRunner.currentScale(),

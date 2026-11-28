@@ -1,5 +1,5 @@
 import { IconChevronDown } from "@tabler/icons-react";
-import { useId, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useContext, useId, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Valve } from "@luftuj/shared/types/valve";
@@ -11,17 +11,21 @@ import { Legend } from "@luftuj/shared/ui/legend";
 import { Slider } from "@luftuj/shared/ui/slider";
 import { damperScale, getValveGroupBounds } from "@luftuj/shared/utils/valve";
 
+import { ValveLocksContext } from "../valveLocks";
 import { ValveCard } from "./ValveCard";
 
 interface BulkProps {
   name: string;
+  /** The dampers it moves: the group without those automatic control holds. */
   valves: Valve[];
+  /** Some dampers of the group are held by automatic control and stay as they are. */
+  someLocked: boolean;
   onPreview: (entityId: string, value: number) => void;
   onCommit: (value: number) => void | Promise<void>;
 }
 
 /** "Nastavit vše": one pointer slider for the whole group; "Různé" while the dampers differ. */
-function BulkControl({ name, valves, onPreview, onCommit }: Readonly<BulkProps>) {
+function BulkControl({ name, valves, someLocked, onPreview, onCommit }: Readonly<BulkProps>) {
   const { t } = useTranslation();
   const bounds = getValveGroupBounds(valves);
   const mixed = valves.some((valve) => valve.value !== valves[0].value);
@@ -68,6 +72,9 @@ function BulkControl({ name, valves, onPreview, onCommit }: Readonly<BulkProps>)
         }}
       />
       {offline && <p className="caption text-muted-foreground">{t("valves.groups.someOffline")}</p>}
+      {someLocked && (
+        <p className="caption text-muted-foreground">{t("valves.groups.someLocked")}</p>
+      )}
     </div>
   );
 }
@@ -107,6 +114,9 @@ export function ValveGroup({
 }: Readonly<ValveGroupProps>) {
   const { t } = useTranslation();
   const contentId = useId();
+  const locks = useContext(ValveLocksContext);
+  // The backend skips held dampers in a bulk write, so the slider neither moves nor previews them.
+  const movable = valves.filter((valve) => !locks.has(valve.entityId));
 
   return (
     <section
@@ -136,10 +146,11 @@ export function ValveGroup({
       </header>
       <Collapse open={!collapsed}>
         <div id={contentId} className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
-          {onBulkCommit && valves.length > 0 && (
+          {onBulkCommit && movable.length > 0 && (
             <BulkControl
               name={name}
-              valves={valves}
+              valves={movable}
+              someLocked={movable.length < valves.length}
               onPreview={onPreview}
               onCommit={onBulkCommit}
             />

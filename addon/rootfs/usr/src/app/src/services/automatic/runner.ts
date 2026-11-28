@@ -13,7 +13,7 @@ import {
 import type { Logger } from "pino";
 import type { ValveSnapshot } from "../../core/valveManager.js";
 import type { HruVariable } from "../../features/hru/hru.definitions.js";
-import type { CachedHruRead, HruReadFailure } from "../../features/hru/hru.service.js";
+import type { CachedHruRead } from "../../features/hru/hru.service.js";
 import type { HruSettings } from "../../types/index.js";
 import { appendJournal, type JournalKind } from "../db/automaticJournal.js";
 import { listRooms, type Room } from "../db/rooms.js";
@@ -26,7 +26,10 @@ import type { HassState } from "../homeAssistantClient.js";
 /** Why automatic control is the active source but cannot run. */
 export type CannotRunReason = "noRooms" | "noReadings" | "noPowerMax" | "hruUnavailable";
 
-/** A cached HRU read older than this counts as no read. */
+/**
+ * A cached HRU read older than this counts as no read. The monitor polls every 10 s and the cache keeps the last
+ * successful read, so a single failed poll does not stop automatic control: only a minute without one does.
+ */
 const HRU_READ_MAX_AGE_MS = 60_000;
 
 export interface RunnerValves {
@@ -36,7 +39,6 @@ export interface RunnerValves {
 
 export interface RunnerHru {
   getCachedRead(): CachedHruRead | null;
-  getReadFailure(): HruReadFailure | null;
   getResolvedConfiguration(): { settings: HruSettings; unit: { variables: HruVariable[] } } | null;
   writeValues(data: Record<string, number>): Promise<void>;
 }
@@ -158,7 +160,12 @@ export class AutomaticRunner {
   private lastRunAt: Date | null = null;
   private lastReport: RunReport | null = null;
   private reason: CannotRunReason | null = null;
+  /** Valve positions read when the engine was built or written since; a valve missing here is written next run. */
   private readonly lastKnownPositions = new Map<string, number>();
+  /** Valves whose last write failed: logged once until a write succeeds, not on every tick. */
+  private readonly failingValves = new Set<string>();
+  /** Bumped by `deactivate()`, so a tick still writing when another source took over stops writing. */
+  private generation = 0;
   private readonly sensorStatus = new Map<string, SensorStatus>();
   private writtenPower: { unitValue: number; at: number } | null = null;
   private scale: PowerScale | null = null;
@@ -183,6 +190,11 @@ export class AutomaticRunner {
     return (this.deps.rooms ?? listRooms)();
   }
 
+  /** True when at least one room has a sensor and a valve: only then does time without a schedule event run it. */
+  hasSetUpRooms(): boolean {
+    return this.rooms().some((room) => room.setUp);
+  }
+
   isActive(): boolean {
     return this.startedAt !== null;
   }
@@ -205,11 +217,15 @@ export class AutomaticRunner {
   /** Ends the stretch; `source` names what took over, for the journal. */
   deactivate(source?: string): void {
     if (!this.isActive()) return;
+    this.generation += 1;
     this.setup = null;
     this.startedAt = null;
     this.reason = null;
     this.lastReport = null;
     this.writtenPower = null;
+    // Another source moves the valves now; the next stretch reads them again.
+    this.lastKnownPositions.clear();
+    this.failingValves.clear();
     this.journal("stop", { source: source ?? null });
     this.deps.logger.info({ source }, "Automatic control: stopped");
   }
@@ -232,6 +248,8 @@ export class AutomaticRunner {
     const engineRooms = new Map<number, EngineRoom>();
     const sensors = new Map<string, Sensor>();
     const valves = new Map<string, Valve>();
+    // Positions from an earlier engine may be out of date; a valve without a fresh one is written on the first run.
+    this.lastKnownPositions.clear();
 
     let snapshot: ValveSnapshot[] = [];
     try {
@@ -304,9 +322,7 @@ export class AutomaticRunner {
     nowMs: number,
   ): { power: number; unitValue: number } | null {
     const cached = this.deps.hru.getCachedRead();
-    const failure = this.deps.hru.getReadFailure();
     if (!cached || nowMs - cached.fetchedAt > HRU_READ_MAX_AGE_MS) return null;
-    if (failure && failure.at > cached.fetchedAt) return null;
     let unitValue = cached.result.values[scale.variable];
     if (unitValue === undefined || !Number.isFinite(unitValue)) return null;
     // A write the monitor has not read back yet: the unit has it, the cache does not.
@@ -333,6 +349,7 @@ export class AutomaticRunner {
   async tick(): Promise<CannotRunReason | null> {
     if (!this.isActive()) await this.activate();
     if (this.needsRebuild || !this.setup) await this.build();
+    const generation = this.generation;
     const setup = this.setup!;
     const now = this.now();
 
@@ -368,7 +385,8 @@ export class AutomaticRunner {
     this.lastReport = report;
     this.lastRunAt = now;
 
-    const moved = await this.writeValves(setup);
+    const moved = await this.writeValves(setup, generation);
+    if (generation !== this.generation) return null;
     const power = await this.writePower(scale, hru, current!.unitValue);
 
     const rooms = this.roomSummary(setup);
@@ -388,18 +406,29 @@ export class AutomaticRunner {
     return null;
   }
 
-  private async writeValves(setup: EngineSetup) {
+  private async writeValves(setup: EngineSetup, generation: number) {
     const moved: { entityId: string; from: number | null; to: number }[] = [];
     for (const [entityId, valve] of setup.valves) {
+      // Another source took over while this run was writing: its values stay.
+      if (generation !== this.generation) break;
       const known = this.lastKnownPositions.get(entityId) ?? null;
       if (known === valve.value) continue;
       try {
         await this.deps.valves.setValue(entityId, valve.value);
         this.lastKnownPositions.set(entityId, valve.value);
+        this.failingValves.delete(entityId);
         moved.push({ entityId, from: known, to: valve.value });
       } catch (error) {
-        // Left as unknown, so the next tick tries again.
-        this.deps.logger.error({ error, entityId }, "Automatic control: could not move a valve");
+        // Left as unknown, so the next tick tries again; logged once, an unavailable valve fails every tick.
+        if (this.failingValves.has(entityId)) {
+          this.deps.logger.debug(
+            { error, entityId },
+            "Automatic control: still cannot move a valve",
+          );
+        } else {
+          this.failingValves.add(entityId);
+          this.deps.logger.error({ error, entityId }, "Automatic control: could not move a valve");
+        }
       }
     }
     return moved;
@@ -434,9 +463,12 @@ export class AutomaticRunner {
     });
   }
 
-  /** Every valve of a set-up room, while automatic control runs. */
+  /**
+   * Every valve of a set-up room, while automatic control runs. None while it cannot run: the safe state leaves the
+   * valves alone, so the user may move them.
+   */
   lockedValves(): AutomaticStatus["lockedValves"] {
-    if (!this.isActive()) return [];
+    if (!this.isActive() || this.reason !== null) return [];
     return this.rooms()
       .filter((room) => room.setUp)
       .flatMap((room) =>
