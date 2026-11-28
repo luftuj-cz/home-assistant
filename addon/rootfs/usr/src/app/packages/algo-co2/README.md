@@ -293,6 +293,17 @@ The engine cannot do these on its own:
 `getRoomState()` exposes the engine's own state for display; its `filteredCO2` is the unrounded value,
 `getFilteredCO2()` the one in whole ppm that the engine compares.
 
+## Saving and continuing
+
+`exportState()` returns everything the engine carries from one `run()` to the next as plain JSON
+(`EngineState`): each room's filter, threshold and fluctuation timers, trend windows and ask streak, the
+fluctuation flag, the step-down and power-review clocks, and powers written but not yet read back.
+`importState()` puts it into another engine. An engine built on the same building (same rooms, sensor
+readings and valve positions) with the same parameters, given that state, continues exactly as the one it
+came from; `tests/engineState.test.ts` checks this from a saved state every 50 s of a four-hour scenario.
+Parameters, the building and the journal are not part of the state: the caller holds them. The app saves it
+once an hour in its run log, so a log replays in the simulator even after its start was pruned.
+
 ## Tests
 
 ```bash

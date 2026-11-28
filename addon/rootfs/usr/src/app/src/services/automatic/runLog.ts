@@ -1,3 +1,4 @@
+import type { EngineState } from "@luftator/algo-co2";
 import type { EngineParams } from "./engineParams.js";
 
 /**
@@ -8,6 +9,10 @@ import type { EngineParams } from "./engineParams.js";
  * records only what changed since the run before: the inputs (sensor readings, the power read from the unit, the
  * parameters, the time zone) and the decisions (branch, power, valve positions). A run where nothing changed is
  * still recorded, as `{}`, because the engine's filters and timers depend on when it ran.
+ *
+ * Once an hour a `checkpoint` follows a run: the engine's whole state after that run and everything the runs
+ * after it build on. Old records are pruned by age, so a long stretch loses its build; a replay then starts at
+ * the first checkpoint it finds. While a replay runs through a checkpoint, it also compares the engine's state.
  */
 export interface RunBuild {
   rooms: {
@@ -41,8 +46,23 @@ export interface RunOutputs {
   v?: Record<string, number>;
 }
 
+/** The state after a run, enough to continue the replay from here, see `RunRecorder.checkpoint`. */
+export interface RunCheckpoint extends RunBuild {
+  /** Every sensor reading the engine had. */
+  sensors: Record<string, number | null>;
+  /** The power read from the unit before the run. */
+  power: number;
+  tz: number;
+  /** The decisions of the run. */
+  branch: string;
+  powerAfter: number;
+  /** `AutomaticModeEngine.exportState()` after the run. */
+  state: EngineState;
+}
+
 export interface RunRecord {
   build?: RunBuild;
+  checkpoint?: RunCheckpoint;
   i?: RunInputs;
   o?: RunOutputs;
 }
@@ -80,6 +100,14 @@ export class RunRecorder {
     this.powerAfter = null;
     this.valves = new Map(Object.entries(build.valves));
     this.write(at, { build });
+  }
+
+  /**
+   * Saves the state after the run just recorded. The records after it hold changes against the same values
+   * as before, which the checkpoint repeats in full, so a replay can start here.
+   */
+  checkpoint(at: number, checkpoint: RunCheckpoint): void {
+    this.write(at, { checkpoint });
   }
 
   run(at: number, state: RunState): void {

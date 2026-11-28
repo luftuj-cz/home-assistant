@@ -5,7 +5,7 @@ import { readSamples } from "../db/automaticSamples.js";
 /**
  * Everything automatic control kept, as one JSON Lines file a tester downloads and sends, oldest first: the
  * decisions of the journal, the minute samples (`kind: "sample"`, data `{power, unit, rooms: {id: [co2,
- * filtered]}}`) and the run log the simulator replays (`kind: "build"` and `kind: "run"`, see runLog.ts). At most
+ * filtered]}}`) and the run log the simulator replays (`kind: "build"`, `"run"` and `"checkpoint"`, see runLog.ts). At most
  * a week; a few MB.
  */
 export function automaticLogAsJsonLines(): string {
@@ -24,8 +24,12 @@ export function automaticLogAsJsonLines(): string {
     }),
     ...readRuns().map(({ at: epochSecond, record }) => {
       const at = new Date(epochSecond * 1000).toISOString();
-      if (record.build)
+      if (record.build) {
         return { at, line: JSON.stringify({ at, kind: "build", data: record.build }) };
+      }
+      if (record.checkpoint) {
+        return { at, line: JSON.stringify({ at, kind: "checkpoint", data: record.checkpoint }) };
+      }
       return { at, line: JSON.stringify({ at, kind: "run", data: record }) };
     }),
   ];

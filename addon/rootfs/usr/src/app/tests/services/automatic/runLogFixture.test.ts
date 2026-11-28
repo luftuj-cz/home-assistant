@@ -171,7 +171,13 @@ describe("the log the simulator replays", () => {
     expect(existsSync(FIXTURE), `${FIXTURE} is missing: run with UPDATE_FIXTURES=1`).toBe(true);
     expect(log).toBe(readFileSync(FIXTURE, "utf8"));
     // The scenario reaches what the replay has to reproduce.
-    for (const kind of ['"kind":"build"', '"b":"th2"', '"b":"th1"', '"sensor.detsky_co2":null']) {
+    for (const kind of [
+      '"kind":"build"',
+      '"kind":"checkpoint"',
+      '"b":"th2"',
+      '"b":"th1"',
+      '"sensor.detsky_co2":null',
+    ]) {
       expect(log).toContain(kind);
     }
   });

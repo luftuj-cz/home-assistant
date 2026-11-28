@@ -4,10 +4,12 @@ export {
   ThresholdType,
   Timestamp,
   type DecisionBranch,
+  type EngineState,
   type HRU,
   type Logger,
   type PowerReview,
   type RoomState,
+  type RoomStateSnapshot,
   type RunReport,
   type TrendWindow,
 } from "./engine.js";

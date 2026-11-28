@@ -84,6 +84,54 @@ export interface RoomState {
   slowAskStreak: number;
 }
 
+/** A room's state as plain JSON, see `EngineState`. */
+export interface RoomStateSnapshot {
+  filteredCO2: number | null;
+  filteredAt: number | null;
+  aboveThresholdSince: Record<ThresholdType, number | null>;
+  belowThresholdSince: Record<ThresholdType, number | null>;
+  fluctuationAboveSince: number | null;
+  fluctuationBelowSince: number | null;
+  lastChangeTimestamp: { epochSecond: number; secondOfDay: number } | null;
+  lastPowerStepAt: number | null;
+  lastReadingAt: number | null;
+  slowWindow: TrendWindow;
+  fastWindow: TrendWindow;
+  slowAskStreak: number;
+}
+
+/**
+ * Everything the engine carries from one `run()` to the next, as plain JSON: the rooms' filters and timers,
+ * fluctuation, the step-down and power-review clocks, and powers written but not read back. Not the parameters,
+ * the building (valve positions, sensor readings) or the journal: the caller holds those. An engine built on the
+ * same building with the same parameters and given this state continues exactly as the one it came from.
+ */
+export interface EngineState {
+  version: 1;
+  rooms: Record<string, RoomStateSnapshot>;
+  fluctuationActive: boolean;
+  previousRun: { epochSecond: number; lowering: boolean; gateOpen: boolean } | null;
+  stepDownCredit: number;
+  reviewClock: number | null;
+  /** Power and the epoch second it was written at. */
+  pendingPowerWrites: [number, number][];
+}
+
+function thresholdRecord(
+  times: Map<ThresholdType, number | null>,
+): Record<ThresholdType, number | null> {
+  return {
+    [ThresholdType.TH1]: times.get(ThresholdType.TH1) ?? null,
+    [ThresholdType.TH2]: times.get(ThresholdType.TH2) ?? null,
+  };
+}
+
+function thresholdMap(
+  record: Record<ThresholdType, number | null>,
+): Map<ThresholdType, number | null> {
+  return new Map(Object.values(ThresholdType).map((type) => [type, record[type] ?? null]));
+}
+
 /**
  * The HRU as the engine sees it. Power is on a scale from 0 (zero) to 10 (the unit's maximum), with
  * decimals; converting to and from the unit's own values is the caller's job.
@@ -518,6 +566,78 @@ export class AutomaticModeEngine {
 
   getRoomState(roomId: string): RoomState | undefined {
     return this.roomStates.get(roomId);
+  }
+
+  /** The state to continue from later, see `EngineState`. A copy: later runs do not change it. */
+  exportState(): EngineState {
+    const rooms: Record<string, RoomStateSnapshot> = {};
+    for (const [roomId, state] of this.roomStates) {
+      rooms[roomId] = {
+        filteredCO2: state.filteredCO2,
+        filteredAt: state.filteredAt,
+        aboveThresholdSince: thresholdRecord(state.aboveThresholdSince),
+        belowThresholdSince: thresholdRecord(state.belowThresholdSince),
+        fluctuationAboveSince: state.fluctuationAboveSince,
+        fluctuationBelowSince: state.fluctuationBelowSince,
+        lastChangeTimestamp: state.lastChangeTimestamp
+          ? {
+              epochSecond: state.lastChangeTimestamp.epochSecond,
+              secondOfDay: state.lastChangeTimestamp.secondOfDay,
+            }
+          : null,
+        lastPowerStepAt: state.lastPowerStepAt,
+        lastReadingAt: state.lastReadingAt,
+        slowWindow: { ...state.slowWindow },
+        fastWindow: { ...state.fastWindow },
+        slowAskStreak: state.slowAskStreak,
+      };
+    }
+    return {
+      version: 1,
+      rooms,
+      fluctuationActive: this.fluctuationActive,
+      previousRun: this.previousRun ? { ...this.previousRun } : null,
+      stepDownCredit: this.stepDownCredit,
+      reviewClock: this.reviewClock,
+      pendingPowerWrites: [...this.pendingPowerWrites],
+    };
+  }
+
+  /**
+   * Continues from a state `exportState()` returned. Rooms of the building that the state does not know keep
+   * their fresh state; rooms of the state that the building does not have are ignored.
+   */
+  importState(state: EngineState): void {
+    if (state.version !== 1)
+      throw new Error(`Unknown engine state version ${String(state.version)}`);
+    for (const [roomId, snapshot] of Object.entries(state.rooms)) {
+      if (!this.roomStates.has(roomId)) continue;
+      this.roomStates.set(roomId, {
+        filteredCO2: snapshot.filteredCO2,
+        filteredAt: snapshot.filteredAt,
+        aboveThresholdSince: thresholdMap(snapshot.aboveThresholdSince),
+        belowThresholdSince: thresholdMap(snapshot.belowThresholdSince),
+        fluctuationAboveSince: snapshot.fluctuationAboveSince,
+        fluctuationBelowSince: snapshot.fluctuationBelowSince,
+        lastChangeTimestamp: snapshot.lastChangeTimestamp
+          ? new Timestamp(
+              snapshot.lastChangeTimestamp.epochSecond,
+              snapshot.lastChangeTimestamp.secondOfDay,
+            )
+          : null,
+        lastPowerStepAt: snapshot.lastPowerStepAt,
+        lastReadingAt: snapshot.lastReadingAt,
+        slowWindow: { ...snapshot.slowWindow },
+        fastWindow: { ...snapshot.fastWindow },
+        slowAskStreak: snapshot.slowAskStreak,
+      });
+    }
+    this.fluctuationActive = state.fluctuationActive;
+    this.previousRun = state.previousRun ? { ...state.previousRun } : null;
+    this.stepDownCredit = state.stepDownCredit;
+    this.reviewClock = state.reviewClock;
+    this.pendingPowerWrites.clear();
+    for (const [power, at] of state.pendingPowerWrites) this.pendingPowerWrites.set(power, at);
   }
 
   clearJournal(): void {

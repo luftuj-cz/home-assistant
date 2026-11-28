@@ -59,12 +59,48 @@ describe("replaying a log from the app", () => {
     ).toHaveLength(1);
   });
 
-  test("skips runs whose build the app already pruned, and lines that are not log lines", () => {
+  test("checks the engine's state at each checkpoint it passes", () => {
+    const result = replayAppLog(appLog);
+    expect(result.checkpointsChecked).toBe(1);
+    expect(result.checkpointStarts).toBe(0);
+
+    // A checkpoint whose state the app saved differently is a difference of its own.
     const lines = appLog.trimEnd().split("\n");
-    const withoutBuild = lines.filter((line) => !line.includes('"kind":"build"'));
-    const result = replayAppLog(`${withoutBuild.join("\n")}\nnot json\n`);
+    const index = lines.findIndex((line) => line.includes('"kind":"checkpoint"'));
+    const checkpoint = JSON.parse(lines[index]!) as {
+      data: { state: { stepDownCredit: number } };
+    };
+    checkpoint.data.state.stepDownCredit += 1;
+    lines[index] = JSON.stringify(checkpoint);
+    expect(replayAppLog(lines.join("\n")).mismatches).toEqual([
+      expect.objectContaining({ field: "state" }),
+    ]);
+  });
+
+  test("starts at a checkpoint once the app has pruned the build, and decides as the app did", () => {
+    const lines = appLog.trimEnd().split("\n");
+    // Pruned by age: everything before the checkpoint is gone, its own run line too.
+    const index = lines.findIndex((line) => line.includes('"kind":"checkpoint"'));
+    const result = replayAppLog(lines.slice(index).join("\n"));
+    expect(result.checkpointStarts).toBe(1);
+    expect(result.builds).toBe(0);
+    expect(result.skippedRuns).toBe(0);
+    expect(result.runs).toBeGreaterThan(300);
+    expect(result.mismatches).toEqual([]);
+  });
+
+  test("skips runs with nothing to start from, and lines that are not log lines", () => {
+    const lines = appLog.trimEnd().split("\n");
+    const checkpointAt = lines.findIndex((line) => line.includes('"kind":"checkpoint"'));
+    const beforeCheckpoint = lines
+      .slice(0, checkpointAt)
+      .filter((line) => !line.includes('"kind":"build"'));
+    const result = replayAppLog(`${beforeCheckpoint.join("\n")}\nnot json\n`);
     expect(result.runs).toBe(0);
-    expect(result.skippedRuns).toBe(720);
+    expect(result.skippedRuns).toBe(
+      beforeCheckpoint.filter((line) => line.includes('"kind":"run"')).length,
+    );
+    expect(result.skippedRuns).toBeGreaterThan(300);
     expect(result.badLines).toBe(1);
   });
 

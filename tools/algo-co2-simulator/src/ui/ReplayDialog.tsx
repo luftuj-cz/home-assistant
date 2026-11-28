@@ -48,6 +48,7 @@ const FIELD_LABEL: Record<ReplayMismatch["field"], string> = {
   branch: "Větev",
   power: "Výkon",
   valve: "Klapka",
+  state: "Stav enginu v kontrolním bodě",
 };
 
 function paletteColor(name: string, shade: number): string {
@@ -260,7 +261,7 @@ function Summary({ result, fileName }: Readonly<{ result: ReplayResult; fileName
     verdict = (
       <Alert color="yellow" title="Nic k přehrání">
         Soubor neobsahuje žádný běh, který by šel přehrát. Log musí pocházet z verze aplikace, která
-        zapisuje běhy enginu, a obsahovat aspoň jedno sestavení enginu.
+        zapisuje běhy enginu, a obsahovat aspoň jedno sestavení enginu nebo kontrolní bod.
       </Alert>
     );
   } else if (differing === 0) {
@@ -285,7 +286,7 @@ function Summary({ result, fileName }: Readonly<{ result: ReplayResult; fileName
         {fileName}
       </Text>
       {verdict}
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
+      <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="sm">
         <Stat
           label="Období"
           value={
@@ -297,9 +298,14 @@ function Summary({ result, fileName }: Readonly<{ result: ReplayResult; fileName
         <Stat label="Běhů" value={String(result.runs)} />
         <Stat label="Sestavení enginu" value={String(result.builds)} />
         <Stat
+          label="Kontrolní body"
+          value={`${result.checkpointsChecked} ověřeno, ${result.checkpointStarts} start`}
+          hint="Kontrolní bod je uložený stav enginu jednou za hodinu. Ověřený: stav simulátoru v něm sedí s aplikací. Start: přehrání odsud začalo, protože starší záznamy aplikace už smazala."
+        />
+        <Stat
           label="Přeskočeno"
           value={String(result.skippedRuns)}
-          hint="Běhy před prvním sestavením v souboru: jejich začátek už aplikace smazala."
+          hint="Běhy před prvním sestavením nebo kontrolním bodem v souboru: není od čeho je přehrát."
         />
       </SimpleGrid>
       {result.badLines > 0 && (

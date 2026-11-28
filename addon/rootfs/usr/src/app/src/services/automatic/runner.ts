@@ -40,6 +40,9 @@ export type CannotRunReason = "noRooms" | "noReadings" | "noPowerMax" | "hruUnav
  */
 const HRU_READ_MAX_AGE_MS = 60_000;
 
+/** How often the run log saves the engine's state, so a replay can start there once older records are pruned. */
+const CHECKPOINT_INTERVAL_S = 3600;
+
 export interface RunnerValves {
   getSnapshot(): Promise<ValveSnapshot[]>;
   setValue(entityId: string, value: number): Promise<ValveSnapshot>;
@@ -193,6 +196,8 @@ export class AutomaticRunner {
       this.deps.logger.warn({ error }, "Automatic control: could not store a run for the log");
     }
   });
+  /** When the last build or checkpoint of the run log was, epoch seconds. */
+  private lastCheckpointAt = 0;
   /** The minute of the last chart sample, so a minute gets one. */
   private lastSampleMinute: number | null = null;
   /** Bumped by `deactivate()`, so a tick still writing when another source took over stops writing. */
@@ -317,16 +322,22 @@ export class AutomaticRunner {
     );
     applyEngineParams(engine, this.params);
     this.setup = { engine, hru, rooms, engineRooms, sensors, valves };
-    this.runLog.build(Math.floor(this.now().getTime() / 1000), {
-      rooms: rooms.map((room) => ({
-        id: room.id,
-        name: room.name,
-        valves: room.valves,
-        sensors: room.sensors.map(({ entityId, attribute }) => ({ entityId, attribute })),
-      })),
+    this.lastCheckpointAt = Math.floor(this.now().getTime() / 1000);
+    this.runLog.build(this.lastCheckpointAt, {
+      rooms: this.logRooms(rooms),
       valves: Object.fromEntries([...valves].map(([entityId, valve]) => [entityId, valve.value])),
       params: readEngineParams(engine),
     });
+  }
+
+  /** The rooms as the run log keeps them. */
+  private logRooms(rooms: Room[]) {
+    return rooms.map((room) => ({
+      id: room.id,
+      name: room.name,
+      valves: room.valves,
+      sensors: room.sensors.map(({ entityId, attribute }) => ({ entityId, attribute })),
+    }));
   }
 
   private updateReadings(setup: EngineSetup, now: Date): boolean {
@@ -427,7 +438,7 @@ export class AutomaticRunner {
     const report = engine.run(new Timestamp(epochSecond, secondOfDay));
     this.lastReport = report;
     this.lastRunAt = now;
-    this.runLog.run(epochSecond, {
+    const runState = {
       sensors: new Map([...setup.sensors].map(([entityId, sensor]) => [entityId, sensor.co2])),
       power: current!.power,
       params: runParams,
@@ -435,7 +446,22 @@ export class AutomaticRunner {
       branch: report.branch,
       powerAfter: report.powerAfter,
       valves: new Map([...setup.valves].map(([entityId, valve]) => [entityId, valve.value])),
-    });
+    };
+    this.runLog.run(epochSecond, runState);
+    if (epochSecond - this.lastCheckpointAt >= CHECKPOINT_INTERVAL_S) {
+      this.lastCheckpointAt = epochSecond;
+      this.runLog.checkpoint(epochSecond, {
+        rooms: this.logRooms(setup.rooms),
+        valves: Object.fromEntries(runState.valves),
+        params: runParams,
+        sensors: Object.fromEntries(runState.sensors),
+        power: runState.power,
+        tz: runState.tz,
+        branch: runState.branch,
+        powerAfter: runState.powerAfter,
+        state: engine.exportState(),
+      });
+    }
 
     const moved = await this.writeValves(setup, generation);
     if (generation !== this.generation) return null;

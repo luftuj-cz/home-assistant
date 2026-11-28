@@ -385,6 +385,28 @@ describe("AutomaticRunner", () => {
     expect(h.runs.mock.calls.map(([time]) => time - at)).toEqual([0, 0, 10, 20]);
   });
 
+  it("saves the engine's state in the run log once an hour, after a run", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 700);
+    h.co2.set("sensor.loznice_co2", 600);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    await runFor(runner, h, 2 * 3600 + 10);
+    const start = Math.floor(new Date(2026, 10, 26, 12, 0, 0).getTime() / 1000);
+    const checkpoints = h.runs.mock.calls.filter(([, record]) => record.checkpoint);
+    expect(checkpoints.map(([at]) => at - start)).toEqual([3600, 7200]);
+    const [at, record] = checkpoints[0]!;
+    expect(record.checkpoint).toMatchObject({
+      sensors: { "sensor.obyvak_co2": 700, "sensor.loznice_co2": 600 },
+      power: expect.any(Number),
+      branch: expect.any(String),
+      state: expect.objectContaining({ version: 1, rooms: expect.any(Object) }),
+    });
+    // Right after the run of the same second.
+    const index = h.runs.mock.calls.findIndex((call) => call[1] === record);
+    expect(h.runs.mock.calls[index - 1]?.[0]).toBe(at);
+    expect(h.runs.mock.calls[index - 1]?.[1].checkpoint).toBeUndefined();
+  });
+
   it("forgets the valve positions when it stops", async () => {
     const h = house({ rooms: twoRooms });
     h.co2.set("sensor.obyvak_co2", 700);

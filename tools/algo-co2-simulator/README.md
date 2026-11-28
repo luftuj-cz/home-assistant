@@ -58,7 +58,9 @@ Reset).
 - **Přehrát log:** loads the log downloaded in the app (Automatika → Deník → Stáhnout) and runs every logged
   engine run again with the same inputs: sensor readings, the power read from the unit, parameters and the
   time of day. It reports whether every run decided as the app did (branch, power, valve positions), lists the
-  differences and draws the rooms' CO2 with the differing runs marked. The app writes the run log in
+  differences and draws the rooms' CO2 with the differing runs marked. The app saves the engine's whole state
+  in the log once an hour (a checkpoint): the replay starts at the first one when the app has already pruned
+  the start of the stretch, and checks its own engine's state at each one it passes. The app writes the run log in
   `src/services/automatic/runLog.ts`; `src/core/replay.ts` reads it, and its test replays a log the app's own
   export wrote (`src/core/fixtures/app-log.jsonl`, made by the backend test `runLogFixture.test.ts`).
 - **Parametry:** every engine parameter and simulation setting. A number typed into a field applies when

@@ -8,7 +8,7 @@ import {
   Valve,
   ValveType,
 } from "./engine.ts";
-import type { HRU } from "./engine.ts";
+import type { EngineState, HRU } from "./engine.ts";
 import { applyEngineParams } from "./engineParams.ts";
 import type { EngineParams } from "./engineParams.ts";
 
@@ -20,6 +20,10 @@ import type { EngineParams } from "./engineParams.ts";
  * power read from the unit, parameters, time zone) and in its decisions (`o`: branch, power, valve positions).
  * The engine is rebuilt the way the app builds it and given the same inputs at the same seconds; a difference
  * means the app does not run the engine as the simulator does.
+ *
+ * Once an hour the app adds a `checkpoint`: the engine's whole state after a run. The app prunes its records by
+ * age, so the build of a long stretch may be gone; the replay then starts at the first checkpoint. A replay that
+ * is already running compares its engine's state with each checkpoint it passes.
  */
 
 interface LogBuild {
@@ -43,8 +47,18 @@ interface LogRun {
   o?: { b?: string; p?: number; v?: Record<string, number> };
 }
 
+interface LogCheckpoint extends LogBuild {
+  sensors: Record<string, number | null>;
+  power: number;
+  tz: number;
+  branch: string;
+  powerAfter: number;
+  state: EngineState;
+}
+
 type LogLine =
   | { at: string; kind: "build"; data: LogBuild }
+  | { at: string; kind: "checkpoint"; data: LogCheckpoint }
   | { at: string; kind: "run"; data: LogRun }
   | { at: string; kind: string; data: unknown };
 
@@ -59,7 +73,8 @@ export interface ReplayMismatch {
   until: number;
   /** Runs in the stretch. */
   runs: number;
-  field: "branch" | "power" | "valve";
+  /** `state`: at a checkpoint, the engine's state differs from the app's. */
+  field: "branch" | "power" | "valve" | "state";
   /** The valve's entity id for a valve, else null. */
   subject: string | null;
   /** The values in the first run of the stretch. */
@@ -85,7 +100,11 @@ export interface ReplayResult {
   matchingRuns: number;
   /** Engine builds (activation, a rebuild after a gap, changed rooms). */
   builds: number;
-  /** Runs before the first build of the file: the app had already pruned their build, so they cannot replay. */
+  /** Checkpoints the replay started from, because their stretch's build was already pruned. */
+  checkpointStarts: number;
+  /** Checkpoints whose engine state the running replay compared. */
+  checkpointsChecked: number;
+  /** Runs before the first build or checkpoint of the file: nothing to start them from. */
   skippedRuns: number;
   /** Lines that are not valid JSON or not a log line. */
   badLines: number;
@@ -190,12 +209,29 @@ function buildSegment(build: LogBuild): Segment {
   };
 }
 
+/** An engine continued from a checkpoint, as if the replay had run up to it. */
+function checkpointSegment(checkpoint: LogCheckpoint): Segment {
+  const segment = buildSegment(checkpoint);
+  for (const [entityId, value] of Object.entries(checkpoint.sensors)) {
+    const sensor = segment.sensors.get(entityId);
+    if (sensor) sensor.co2 = value;
+  }
+  segment.readBack = checkpoint.power;
+  segment.tz = checkpoint.tz;
+  segment.app.branch = checkpoint.branch;
+  segment.app.power = checkpoint.powerAfter;
+  segment.engine.importState(checkpoint.state);
+  return segment;
+}
+
 export function replayAppLog(text: string): ReplayResult {
   const { lines, badLines } = parseLines(text);
   const result: ReplayResult = {
     runs: 0,
     matchingRuns: 0,
     builds: 0,
+    checkpointStarts: 0,
+    checkpointsChecked: 0,
     skippedRuns: 0,
     badLines,
     from: null,
@@ -246,6 +282,34 @@ export function replayAppLog(text: string): ReplayResult {
       result.builds += 1;
       result.params = build.params;
       for (const room of build.rooms) roomNames.set(String(room.id), room.name);
+      continue;
+    }
+    if (line.kind === "checkpoint") {
+      const checkpoint = line.data as LogCheckpoint;
+      if (segment) {
+        // Already running: the replay's engine must have reached the very state the app saved.
+        result.checkpointsChecked += 1;
+        if (JSON.stringify(segment.engine.exportState()) !== JSON.stringify(checkpoint.state)) {
+          result.mismatchCount += 1;
+          if (result.mismatches.length < MAX_MISMATCHES) {
+            result.mismatches.push({
+              at,
+              until: at,
+              runs: 1,
+              field: "state",
+              subject: null,
+              app: "uložený stav",
+              simulator: "jiný stav",
+            });
+          }
+        }
+        continue;
+      }
+      segment = checkpointSegment(checkpoint);
+      open = new Map();
+      result.checkpointStarts += 1;
+      result.params = checkpoint.params;
+      for (const room of checkpoint.rooms) roomNames.set(String(room.id), room.name);
       continue;
     }
     if (line.kind !== "run") continue;
