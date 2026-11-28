@@ -37,6 +37,35 @@ describe("automatic control parameters API", () => {
     cleanup();
   });
 
+  it("downloads the journal as a JSON Lines file", async () => {
+    const { appendJournal } = await import("../../src/services/db/automaticJournal.js");
+    appendJournal("branch", { from: null, to: "allBelow" });
+    const response = await api.fetch("/api/automatic/journal/download");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/x-ndjson");
+    expect(response.headers.get("content-disposition")).toMatch(
+      /^attachment; filename="luftator-automatika-.+\.jsonl"$/,
+    );
+    const text = await response.text();
+    expect(text.endsWith("\n")).toBe(true);
+    expect(JSON.parse(text.trim())).toMatchObject({ kind: "branch", data: { to: "allBelow" } });
+  });
+
+  it("serves a chart window, thinned to a few hundred points", async () => {
+    const { appendSample } = await import("../../src/services/db/automaticSamples.js");
+    const now = Math.floor(Date.now() / 1000 / 60) * 60;
+    for (let minute = 0; minute < 10; minute++) {
+      appendSample({ at: now - minute * 60, power: 3, unit: 30, rooms: { "1": [800, 790] } });
+    }
+    const day = await api.call("GET", "/api/automatic/samples?hours=24");
+    expect(day.body).toMatchObject({ bucketSeconds: 120 });
+    const short = await api.call("GET", "/api/automatic/samples?hours=0.5");
+    expect(short.body).toMatchObject({ bucketSeconds: 60 });
+    expect(short.body).toMatchObject({ samples: expect.any(Array) });
+    expect(short.body?.samples).toHaveLength(10);
+    expect((await api.call("GET", "/api/automatic/samples?hours=200")).status).toBe(400);
+  });
+
   it("starts with the engine's defaults and no overrides", async () => {
     const result = await api.call("GET", "/api/automatic/parameters");
     expect(result.body).toMatchObject({

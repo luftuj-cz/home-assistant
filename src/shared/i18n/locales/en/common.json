@@ -1524,10 +1524,33 @@
       },
       "maxReadingAgeHelp": "A value unchanged for this long counts as a frozen sensor."
     },
+    "history": {
+      "legend": "History",
+      "title": "CO₂ and power",
+      "description": "One sample a minute, only while automatic control runs. A gap in a line is time it did not control (a boost, a plan mode, the safe state).",
+      "actual": "Actual",
+      "filtered": "Filtered",
+      "seriesAria": "CO₂ shown",
+      "windowAria": "Chart time window",
+      "windows": {
+        "0_5": "30 min",
+        "2": "2 h",
+        "24": "24 h",
+        "168": "7 days"
+      },
+      "power": "Power (0–10)",
+      "co2Aria": "CO₂ in the rooms with the TH1 and TH2 thresholds",
+      "powerAria": "Unit power on the 0–10 scale",
+      "empty": "No data yet",
+      "emptyDescription": "A sample is stored once a minute while automatic control runs.",
+      "loadFailed": "Could not load the history."
+    },
     "journal": {
       "legend": "Journal",
       "title": "Decisions of automatic control",
-      "description": "Changes only, for the last 7 days. The same journal is in the bug report bundle.",
+      "description": "Changes only, for the last 7 days. The download also holds the chart's minute samples; both are in the bug report bundle.",
+      "download": "Download",
+      "downloadFailed": "Could not download the journal.",
       "loadFailed": "Could not load the journal.",
       "empty": "No entries yet",
       "branch": "{{to}}",

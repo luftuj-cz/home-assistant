@@ -4,6 +4,7 @@ import type { Logger } from "pino";
 import { validateParams, validateRequest } from "../middleware/validateRequest.js";
 import {
   journalQuerySchema,
+  samplesQuerySchema,
   type RoomGroupParams,
   roomGroupParamsSchema,
   type RoomIdParams,
@@ -34,6 +35,8 @@ import type { PowerScale } from "../services/automatic/powerScale.js";
 import { DEFAULT_MAX_READING_AGE_SECONDS } from "../services/automatic/readings.js";
 import type { AutomaticStatus } from "../services/automatic/runner.js";
 import { appendJournal, readJournal } from "../services/db/automaticJournal.js";
+import { readSamples, SAMPLE_INTERVAL_SECONDS } from "../services/db/automaticSamples.js";
+import { automaticLogAsJsonLines } from "../services/automatic/logExport.js";
 import type { HassState } from "../services/homeAssistantClient.js";
 import {
   ConflictError,
@@ -65,6 +68,9 @@ function conflict(error: RoomConflictError): ConflictError {
   }[error.kind];
   return new ConflictError(error.message, code);
 }
+
+/** The most points a chart window is thinned to; about one per pixel of a wide chart. */
+const MAX_CHART_POINTS = 720;
 
 /** Automatic control (LUFTaTOR Algo CO2): rooms, status, parameters and journal. */
 export function createAutomaticRouter(deps: AutomaticRouterDeps) {
@@ -191,8 +197,9 @@ export function createAutomaticRouter(deps: AutomaticRouterDeps) {
             effectiveStep: step,
             equivalents: {
               hruMinPower: scale.toUnit(values.hruMinPower),
-              hruMaxPowerDay: scale.toUnit(values.hruMaxPowerDay),
-              hruMaxPowerNight: scale.toUnit(values.hruMaxPowerNight),
+              // Ceilings round down: the unit never runs above them.
+              hruMaxPowerDay: scale.atMost(values.hruMaxPowerDay),
+              hruMaxPowerNight: scale.atMost(values.hruMaxPowerNight),
               hruMovePower: scale.toUnit(values.hruMovePower),
               hruPowerStep: Number((((step ?? 0) / 10) * scale.max).toFixed(2)),
             },
@@ -273,6 +280,38 @@ export function createAutomaticRouter(deps: AutomaticRouterDeps) {
     }
     try {
       response.json(readJournal(parsed.data.limit));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/samples", (request: Request, response: Response, next: NextFunction) => {
+    const parsed = samplesQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      response.status(400).json({ detail: "Invalid query", errors: parsed.error.issues });
+      return;
+    }
+    try {
+      const to = Math.floor(Date.now() / 1000);
+      const windowSeconds = Math.round(parsed.data.hours * 3600);
+      // A few hundred points at most: 24 h in 2 min buckets, 7 days in 14 min buckets.
+      const bucketSeconds =
+        Math.max(1, Math.ceil(windowSeconds / MAX_CHART_POINTS / SAMPLE_INTERVAL_SECONDS)) *
+        SAMPLE_INTERVAL_SECONDS;
+      const from = to - windowSeconds;
+      response.json({ from, to, bucketSeconds, samples: readSamples(from, bucketSeconds) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/journal/download", (_request: Request, response: Response, next: NextFunction) => {
+    try {
+      const body = automaticLogAsJsonLines();
+      const filename = `luftator-automatika-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`;
+      response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      response.send(body ? `${body}\n` : "");
     } catch (error) {
       next(error);
     }

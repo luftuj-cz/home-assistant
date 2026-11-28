@@ -26,8 +26,8 @@ function room(id: number, name: string, valves: string[], sensors: string[]): Ro
 }
 
 /** A house around the runner: a clock, valves, a unit and sensors, all in memory. */
-function house(options: { unit?: string; power?: number; rooms: Room[] }) {
-  let now = new Date(2026, 10, 26, 12, 0, 0);
+function house(options: { unit?: string; power?: number; rooms: Room[]; hour?: number }) {
+  let now = new Date(2026, 10, 26, options.hour ?? 12, 0, 0);
   const positions = new Map<string, number>();
   for (const r of options.rooms) for (const v of r.valves) positions.set(v, 0);
   positions.set("number.luftator_chodba", 30);
@@ -79,6 +79,7 @@ function house(options: { unit?: string; power?: number; rooms: Room[] }) {
     },
   };
   const journal = vi.fn();
+  const samples = vi.fn();
 
   return {
     deps: {
@@ -88,6 +89,7 @@ function house(options: { unit?: string; power?: number; rooms: Room[] }) {
       logger: silentLogger() as never,
       now: () => now,
       journal,
+      samples,
       rooms: () => options.rooms,
     },
     valves,
@@ -96,6 +98,7 @@ function house(options: { unit?: string; power?: number; rooms: Room[] }) {
     positions,
     co2,
     journal,
+    samples,
     setHruOnline(value: boolean) {
       hruOnline = value;
     },
@@ -229,6 +232,18 @@ describe("AutomaticRunner", () => {
     expect(h.unit.power).toBe(2);
   });
 
+  it("keeps a unit with levels at or under the night maximum, shown the same way", async () => {
+    // Night maximum 5 lies between level 1 (3.33) and level 2 (6.67): the unit stays at level 1.
+    const h = house({ unit: "zehnder", power: 1, rooms: twoRooms, hour: 23 });
+    h.co2.set("sensor.obyvak_co2", 1300);
+    h.co2.set("sensor.loznice_co2", 600);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    await runFor(runner, h, 1800);
+    expect(h.hru.writeValues).not.toHaveBeenCalled();
+    expect(h.unit.power).toBe(1);
+    expect(runner.status().power).toMatchObject({ max: 5, unit: { after: 1, max: 1 } });
+  });
+
   it("starts a fresh engine on every activation", async () => {
     const h = house({ rooms: twoRooms });
     h.co2.set("sensor.obyvak_co2", 1300);
@@ -301,6 +316,25 @@ describe("AutomaticRunner", () => {
     const tries = h.valves.setValue.mock.calls.filter(([id]) => id === "number.luftator_obyvak");
     expect(tries).toHaveLength(3);
     expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores one chart sample a minute while it runs, none while it cannot", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 812.4);
+    h.co2.set("sensor.loznice_co2", 600);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    await runFor(runner, h, 120);
+    expect(h.samples).toHaveBeenCalledTimes(2);
+    expect(h.samples.mock.calls[0]?.[0]).toMatchObject({
+      at: Math.floor(new Date(2026, 10, 26, 12, 0, 0).getTime() / 1000),
+      power: expect.any(Number),
+      unit: expect.any(Number),
+      rooms: { "1": [812, expect.any(Number)], "2": [600, expect.any(Number)] },
+    });
+    h.co2.set("sensor.obyvak_co2", null);
+    h.co2.set("sensor.loznice_co2", null);
+    await runFor(runner, h, 120);
+    expect(h.samples).toHaveBeenCalledTimes(2);
   });
 
   it("forgets the valve positions when it stops", async () => {

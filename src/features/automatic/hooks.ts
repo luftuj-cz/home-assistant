@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import * as api from "@luftuj/features/automatic/api";
@@ -14,6 +14,7 @@ export const automaticKeys = {
   rooms: ["automatic", "rooms"] as const,
   parameters: ["automatic", "parameters"] as const,
   candidates: ["automatic", "candidates"] as const,
+  samples: (hours: number) => ["automatic", "samples", hours] as const,
 };
 
 export function useAutomaticStatus() {
@@ -29,6 +30,19 @@ export function useAutomaticJournal() {
     queryKey: automaticKeys.journal,
     queryFn: () => api.fetchJournal(50),
     refetchInterval: LIVE_REFRESH_MS,
+  });
+}
+
+/** A sample is stored once a minute; 30 s keeps the chart at most half a minute behind. */
+const SAMPLES_REFRESH_MS = 30_000;
+
+export function useAutomaticSamples(hours: number) {
+  return useQuery({
+    queryKey: automaticKeys.samples(hours),
+    queryFn: () => api.fetchSamples(hours),
+    refetchInterval: SAMPLES_REFRESH_MS,
+    // Switching the window keeps the old lines until the new ones arrive, instead of an empty chart.
+    placeholderData: keepPreviousData,
   });
 }
 

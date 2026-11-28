@@ -390,6 +390,19 @@ export const migrations: Migration[] = [
         ON custom_timeline_events(custom_timeline_id)`,
     ],
   },
+  {
+    id: "020_automatic_samples",
+    statements: [
+      // One sample a minute while automatic control runs, for its charts: CO2 per room and the power. Kept 7
+      // days by the application; measured at 0.6–1.9 MB a week for 3–11 rooms.
+      `CREATE TABLE IF NOT EXISTS automatic_samples (
+        at INTEGER PRIMARY KEY,
+        power REAL NOT NULL,
+        unit REAL,
+        rooms TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 export function applyMigrations(database: DatabaseType): void {

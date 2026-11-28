@@ -16,6 +16,12 @@ import type { HruVariable } from "../../features/hru/hru.definitions.js";
 import type { CachedHruRead } from "../../features/hru/hru.service.js";
 import type { HruSettings } from "../../types/index.js";
 import { appendJournal, type JournalKind } from "../db/automaticJournal.js";
+import {
+  type AutomaticSample,
+  appendSample,
+  type RoomSample,
+  SAMPLE_INTERVAL_SECONDS,
+} from "../db/automaticSamples.js";
 import { listRooms, type Room } from "../db/rooms.js";
 import { applyEngineParams, type EngineParams } from "./engineParams.js";
 import { getEffectiveParameters, getMaxReadingAgeSeconds } from "./parameters.js";
@@ -56,6 +62,8 @@ export interface RunnerDeps {
   logger: Logger;
   now?: () => Date;
   journal?: (kind: JournalKind, data: unknown, at: Date) => void;
+  /** Where the minute samples for the charts go; replaceable in tests. */
+  samples?: (sample: AutomaticSample) => void;
   /** The set-up rooms come from here; replaceable in tests. */
   rooms?: () => Room[];
 }
@@ -142,6 +150,15 @@ function timeOfDay(date: Date): string {
     .join(":");
 }
 
+/**
+ * The unit value for an engine power: rounded to the unit's step, but never above the day or night maximum. With
+ * levels, the night maximum 5 lies between level 1 (3.33) and level 2 (6.67); rounding to the nearest would run
+ * the unit above it all night. Written, shown and sampled the same way.
+ */
+function unitPower(scale: PowerScale, power: number, maxPower: number): number {
+  return Math.min(scale.toUnit(power), scale.atMost(maxPower));
+}
+
 function position(snapshot: ValveSnapshot | undefined): number | null {
   if (!snapshot) return null;
   const value = Number(snapshot.state);
@@ -164,6 +181,8 @@ export class AutomaticRunner {
   private readonly lastKnownPositions = new Map<string, number>();
   /** Valves whose last write failed: logged once until a write succeeds, not on every tick. */
   private readonly failingValves = new Set<string>();
+  /** The minute of the last chart sample, so a minute gets one. */
+  private lastSampleMinute: number | null = null;
   /** Bumped by `deactivate()`, so a tick still writing when another source took over stops writing. */
   private generation = 0;
   private readonly sensorStatus = new Map<string, SensorStatus>();
@@ -387,7 +406,7 @@ export class AutomaticRunner {
 
     const moved = await this.writeValves(setup, generation);
     if (generation !== this.generation) return null;
-    const power = await this.writePower(scale, hru, current!.unitValue);
+    const power = await this.writePower(scale, hru, current!.unitValue, report.maxPower);
 
     const rooms = this.roomSummary(setup);
     if (report.branch !== previousBranch) {
@@ -403,7 +422,34 @@ export class AutomaticRunner {
         rooms,
       });
     }
+    this.recordSample(setup, report, scale, now);
     return null;
+  }
+
+  /** The first run of each minute stores what the charts draw; runs that cannot happen leave a gap. */
+  private recordSample(setup: EngineSetup, report: RunReport, scale: PowerScale, now: Date): void {
+    const minute = Math.floor(now.getTime() / 1000 / SAMPLE_INTERVAL_SECONDS);
+    if (minute === this.lastSampleMinute) return;
+    this.lastSampleMinute = minute;
+    const rooms: Record<string, RoomSample> = {};
+    for (const room of setup.rooms) {
+      const co2 = setup.engineRooms.get(room.id)?.getCO2() ?? null;
+      const filtered = setup.engine.getFilteredCO2(engineRoomId(room));
+      rooms[String(room.id)] = [
+        co2 === null ? null : Math.round(co2),
+        filtered === null ? null : Math.round(filtered),
+      ];
+    }
+    try {
+      (this.deps.samples ?? appendSample)({
+        at: minute * SAMPLE_INTERVAL_SECONDS,
+        power: Math.round(report.powerAfter * 100) / 100,
+        unit: unitPower(scale, report.powerAfter, report.maxPower),
+        rooms,
+      });
+    } catch (error) {
+      this.deps.logger.warn({ error }, "Automatic control: could not store a chart sample");
+    }
   }
 
   private async writeValves(setup: EngineSetup, generation: number) {
@@ -434,9 +480,15 @@ export class AutomaticRunner {
     return moved;
   }
 
-  private async writePower(scale: PowerScale, hru: RunnerHruAdapter, currentUnit: number) {
+  /** Writes the power the engine asked for, as `unitPower` converts it. */
+  private async writePower(
+    scale: PowerScale,
+    hru: RunnerHruAdapter,
+    currentUnit: number,
+    maxPower: number,
+  ) {
     if (hru.requested === null) return null;
-    const unitValue = scale.toUnit(hru.requested);
+    const unitValue = unitPower(scale, hru.requested, maxPower);
     if (unitValue === currentUnit) return null;
     try {
       await this.deps.hru.writeValues({ [scale.variable]: unitValue });
@@ -532,9 +584,9 @@ export class AutomaticRunner {
             max: report.maxPower,
             unit: scale
               ? {
-                  before: scale.toUnit(report.powerBefore),
-                  after: scale.toUnit(report.powerAfter),
-                  max: scale.toUnit(report.maxPower),
+                  before: unitPower(scale, report.powerBefore, report.maxPower),
+                  after: unitPower(scale, report.powerAfter, report.maxPower),
+                  max: scale.atMost(report.maxPower),
                 }
               : null,
           }

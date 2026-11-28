@@ -1546,10 +1546,33 @@
       },
       "maxReadingAgeHelp": "Hodnota, která se tak dlouho nezměnila, se bere jako zamrzlé čidlo."
     },
+    "history": {
+      "legend": "Průběh",
+      "title": "CO₂ a výkon",
+      "description": "Jeden vzorek za minutu, jen když Automatika běží. Mezera v čáře je čas, kdy neřídila (boost, režim z plánu, bezpečný stav).",
+      "actual": "Skutečné",
+      "filtered": "Vyhlazené",
+      "seriesAria": "Zobrazené CO₂",
+      "windowAria": "Časové okno grafu",
+      "windows": {
+        "0_5": "30 min",
+        "2": "2 h",
+        "24": "24 h",
+        "168": "7 dní"
+      },
+      "power": "Výkon (0–10)",
+      "co2Aria": "Průběh CO₂ v místnostech a prahy TH1 a TH2",
+      "powerAria": "Výkon jednotky na stupnici 0–10",
+      "empty": "Zatím žádná data",
+      "emptyDescription": "Vzorek se ukládá jednou za minutu, když Automatika běží.",
+      "loadFailed": "Průběh se nepodařilo načíst."
+    },
     "journal": {
       "legend": "Deník",
       "title": "Rozhodnutí automatiky",
-      "description": "Jen změny, za posledních 7 dní. Stejný deník je i v balíčku pro nahlášení chyby.",
+      "description": "Jen změny, za posledních 7 dní. Stažený soubor obsahuje i minutové vzorky z grafu; obojí je i v balíčku pro nahlášení chyby.",
+      "download": "Stáhnout",
+      "downloadFailed": "Deník se nepodařilo stáhnout.",
       "loadFailed": "Deník se nepodařilo načíst.",
       "empty": "Zatím žádné záznamy",
       "branch": "{{to}}",

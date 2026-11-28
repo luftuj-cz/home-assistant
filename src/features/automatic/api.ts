@@ -194,3 +194,36 @@ export function saveParameters(body: {
 export function fetchJournal(limit = 50): Promise<JournalEntry[]> {
   return json(`/api/automatic/journal?limit=${limit}`);
 }
+
+/** A room's CO2 and filtered CO2 in whole ppm, null without a reading. */
+export type RoomSample = [co2: number | null, filtered: number | null];
+
+/** One minute of automatic control: what the charts draw. */
+export interface AutomaticSample {
+  /** Epoch seconds. */
+  at: number;
+  /** The engine's 0–10 scale. */
+  power: number;
+  unit: number | null;
+  /** By room id. */
+  rooms: Record<string, RoomSample>;
+}
+
+export interface SamplesWindow {
+  from: number;
+  to: number;
+  /** The spacing the samples were thinned to; a longer step is a gap (automatic control did not run). */
+  bucketSeconds: number;
+  samples: AutomaticSample[];
+}
+
+export function fetchSamples(hours: number): Promise<SamplesWindow> {
+  return json(`/api/automatic/samples?hours=${hours}`);
+}
+
+/** The journal and the minute samples (7 days), oldest first, as JSON Lines. */
+export async function downloadJournal(): Promise<Blob> {
+  const res = await fetch(resolveApiUrl("/api/automatic/journal/download"));
+  if (!res.ok) throw await parseApiError(res);
+  return res.blob();
+}

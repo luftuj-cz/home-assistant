@@ -34,6 +34,21 @@ describe("powerScaleFor", () => {
     expect(powerScaleFor(unitVariables("xvent"), null)!.effectiveStep(1)).toBeCloseTo(10 / 7, 5);
   });
 
+  it("a ceiling rounds down to the step, never under the unit's minimum", () => {
+    const levels = powerScaleFor(unitVariables("zehnder"), null)!;
+    // The night maximum 5 lies between level 1 and level 2.
+    expect(levels.toUnit(5)).toBe(2);
+    expect(levels.atMost(5)).toBe(1);
+    expect(levels.atMost(10)).toBe(3);
+    expect(levels.atMost(6.666667)).toBe(2);
+    const percent = powerScaleFor(unitVariables("atrea-am"), null)!;
+    expect(percent.atMost(5)).toBe(50);
+    expect(percent.atMost(7)).toBe(70);
+    expect(percent.atMost(5.2)).toBe(50);
+    const sabik = powerScaleFor(unitVariables("sp-sabik"), { maxPower: 400 })!;
+    expect(sabik.atMost(1)).toBe(80);
+  });
+
   it("configurable maximum: uses the user's maximum, else the default", () => {
     expect(powerScaleFor(unitVariables("brink"), { maxPower: 300 })!.toUnit(5)).toBe(150);
     expect(powerScaleFor(unitVariables("brink"), null)!.max).toBe(225);

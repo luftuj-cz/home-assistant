@@ -19,6 +19,11 @@ export interface PowerScale {
   unit: LocalizedText | null;
   /** Engine power to the value written to the unit: rounded to the step, kept within min and max. */
   toUnit(power: number): number;
+  /**
+   * The highest unit value that stays at or under an engine power: a ceiling (the night maximum) rounded down to
+   * the step, so a coarse unit never runs above it. Never below the unit's minimum.
+   */
+  atMost(power: number): number;
   /** A value read from the unit to the engine's scale. */
   fromUnit(value: number): number;
   /** The engine step to use: at least one step of the unit, so a step always moves the unit. */
@@ -57,6 +62,12 @@ export function powerScaleFor(variables: HruVariable[], limits: PowerLimits): Po
       const raw = (power / ENGINE_POWER_MAX) * max;
       const rounded = Math.round(raw / step) * step;
       return clean(Math.min(max, Math.max(min, rounded)));
+    },
+    atMost(power) {
+      const raw = (power / ENGINE_POWER_MAX) * max;
+      // The tolerance keeps a ceiling that is exactly on a step (50 % of 100) from falling to the step below.
+      const floored = Math.floor(raw / step + 1e-9) * step;
+      return clean(Math.min(max, Math.max(min, floored)));
     },
     fromUnit(value) {
       return clean((value / max) * ENGINE_POWER_MAX);

@@ -10,6 +10,8 @@ export interface HttpResult {
 
 export interface ServedRouter {
   call(method: string, url: string, body?: unknown): Promise<HttpResult>;
+  /** A GET whose response is not JSON (a download): the raw response. */
+  fetch(url: string): Promise<Response>;
   close(): Promise<void>;
 }
 
@@ -55,6 +57,9 @@ export async function serveRouters(
         status: response.status,
         body: text ? (JSON.parse(text) as Record<string, unknown>) : null,
       };
+    },
+    fetch(url) {
+      return fetch(`http://127.0.0.1:${port}${url}`);
     },
     close() {
       return new Promise((resolve) => server.close(() => resolve()));

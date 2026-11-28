@@ -29,6 +29,11 @@ export const journalQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(1000).default(100),
 });
 
+/** The chart's window, in hours: 30 min up to the 7 days kept. */
+export const samplesQuerySchema = z.object({
+  hours: z.coerce.number().min(0.5).max(168).default(24),
+});
+
 export type RoomIdParams = z.infer<typeof roomIdParamsSchema>;
 export type RoomGroupParams = z.infer<typeof roomGroupParamsSchema>;
 export type RoomInputBody = z.infer<typeof roomInputSchema>;
