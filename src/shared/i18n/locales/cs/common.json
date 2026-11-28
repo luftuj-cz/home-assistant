@@ -1570,7 +1570,7 @@
     "journal": {
       "legend": "Deník",
       "title": "Rozhodnutí automatiky",
-      "description": "Jen změny, za posledních 7 dní. Stažený soubor obsahuje i minutové vzorky z grafu; obojí je i v balíčku pro nahlášení chyby.",
+      "description": "Jen změny, za posledních 7 dní. Stažený soubor obsahuje i minutové vzorky z grafu a záznam každého běhu, který jde přehrát v simulátoru Algo CO2; všechno je i v balíčku pro nahlášení chyby.",
       "download": "Stáhnout",
       "downloadFailed": "Deník se nepodařilo stáhnout.",
       "loadFailed": "Deník se nepodařilo načíst.",

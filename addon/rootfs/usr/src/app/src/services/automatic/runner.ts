@@ -22,11 +22,13 @@ import {
   type RoomSample,
   SAMPLE_INTERVAL_SECONDS,
 } from "../db/automaticSamples.js";
+import { appendRun } from "../db/automaticRuns.js";
 import { listRooms, type Room } from "../db/rooms.js";
-import { applyEngineParams, type EngineParams } from "./engineParams.js";
+import { applyEngineParams, type EngineParams, readEngineParams } from "./engineParams.js";
 import { getEffectiveParameters, getMaxReadingAgeSeconds } from "./parameters.js";
 import { type PowerScale, powerScaleFor } from "./powerScale.js";
 import { type ReadingProblem, readingFrom } from "./readings.js";
+import { type RunRecord, RunRecorder } from "./runLog.js";
 import type { HassState } from "../homeAssistantClient.js";
 
 /** Why automatic control is the active source but cannot run. */
@@ -64,6 +66,8 @@ export interface RunnerDeps {
   journal?: (kind: JournalKind, data: unknown, at: Date) => void;
   /** Where the minute samples for the charts go; replaceable in tests. */
   samples?: (sample: AutomaticSample) => void;
+  /** Where the run log for the simulator's replay goes (epoch seconds); replaceable in tests. */
+  runs?: (at: number, record: RunRecord) => void;
   /** The set-up rooms come from here; replaceable in tests. */
   rooms?: () => Room[];
 }
@@ -181,6 +185,14 @@ export class AutomaticRunner {
   private readonly lastKnownPositions = new Map<string, number>();
   /** Valves whose last write failed: logged once until a write succeeds, not on every tick. */
   private readonly failingValves = new Set<string>();
+  /** Every build and run, as changes, for replaying in the simulator. */
+  private readonly runLog = new RunRecorder((at, record) => {
+    try {
+      (this.deps.runs ?? appendRun)(at, record);
+    } catch (error) {
+      this.deps.logger.warn({ error }, "Automatic control: could not store a run for the log");
+    }
+  });
   /** The minute of the last chart sample, so a minute gets one. */
   private lastSampleMinute: number | null = null;
   /** Bumped by `deactivate()`, so a tick still writing when another source took over stops writing. */
@@ -305,6 +317,16 @@ export class AutomaticRunner {
     );
     applyEngineParams(engine, this.params);
     this.setup = { engine, hru, rooms, engineRooms, sensors, valves };
+    this.runLog.build(Math.floor(this.now().getTime() / 1000), {
+      rooms: rooms.map((room) => ({
+        id: room.id,
+        name: room.name,
+        valves: room.valves,
+        sensors: room.sensors.map(({ entityId, attribute }) => ({ entityId, attribute })),
+      })),
+      valves: Object.fromEntries([...valves].map(([entityId, valve]) => [entityId, valve.value])),
+      params: readEngineParams(engine),
+    });
   }
 
   private updateReadings(setup: EngineSetup, now: Date): boolean {
@@ -400,9 +422,20 @@ export class AutomaticRunner {
 
     const secondOfDay = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
     const previousBranch = this.lastReport?.branch ?? null;
-    const report = engine.run(new Timestamp(Math.floor(now.getTime() / 1000), secondOfDay));
+    const epochSecond = Math.floor(now.getTime() / 1000);
+    const runParams = readEngineParams(engine);
+    const report = engine.run(new Timestamp(epochSecond, secondOfDay));
     this.lastReport = report;
     this.lastRunAt = now;
+    this.runLog.run(epochSecond, {
+      sensors: new Map([...setup.sensors].map(([entityId, sensor]) => [entityId, sensor.co2])),
+      power: current!.power,
+      params: runParams,
+      tz: now.getTimezoneOffset(),
+      branch: report.branch,
+      powerAfter: report.powerAfter,
+      valves: new Map([...setup.valves].map(([entityId, valve]) => [entityId, valve.value])),
+    });
 
     const moved = await this.writeValves(setup, generation);
     if (generation !== this.generation) return null;

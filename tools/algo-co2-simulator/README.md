@@ -55,6 +55,12 @@ Reset).
 - **HRU panel, chart, decision log:** current power and airflow, CO2 per room over time (the air itself or
   the filtered value the engine decides by), and one log entry per change the engine makes. A power review
   is logged once per outcome until the power moves.
+- **Přehrát log:** loads the log downloaded in the app (Automatika → Deník → Stáhnout) and runs every logged
+  engine run again with the same inputs: sensor readings, the power read from the unit, parameters and the
+  time of day. It reports whether every run decided as the app did (branch, power, valve positions), lists the
+  differences and draws the rooms' CO2 with the differing runs marked. The app writes the run log in
+  `src/services/automatic/runLog.ts`; `src/core/replay.ts` reads it, and its test replays a log the app's own
+  export wrote (`src/core/fixtures/app-log.jsonl`, made by the backend test `runLogFixture.test.ts`).
 - **Parametry:** every engine parameter and simulation setting. A number typed into a field applies when
   you leave the field or press Enter (so "300" never passes through 3 and 30 on its way in); the stepper
   arrows and the arrow keys apply at once. Changes do not restart the run. "Obnovit výchozí" restores the

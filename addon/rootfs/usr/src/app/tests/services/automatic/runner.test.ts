@@ -80,6 +80,7 @@ function house(options: { unit?: string; power?: number; rooms: Room[]; hour?: n
   };
   const journal = vi.fn();
   const samples = vi.fn();
+  const runs = vi.fn();
 
   return {
     deps: {
@@ -90,6 +91,7 @@ function house(options: { unit?: string; power?: number; rooms: Room[]; hour?: n
       now: () => now,
       journal,
       samples,
+      runs,
       rooms: () => options.rooms,
     },
     valves,
@@ -99,6 +101,7 @@ function house(options: { unit?: string; power?: number; rooms: Room[]; hour?: n
     co2,
     journal,
     samples,
+    runs,
     setHruOnline(value: boolean) {
       hruOnline = value;
     },
@@ -335,6 +338,51 @@ describe("AutomaticRunner", () => {
     h.co2.set("sensor.loznice_co2", null);
     await runFor(runner, h, 120);
     expect(h.samples).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs each engine build and every run for the simulator's replay", async () => {
+    const h = house({ rooms: twoRooms });
+    h.co2.set("sensor.obyvak_co2", 700);
+    h.co2.set("sensor.loznice_co2", 600);
+    const runner = new runnerModule.AutomaticRunner(h.deps);
+    await runFor(runner, h, 30);
+    const at = Math.floor(new Date(2026, 10, 26, 12, 0, 0).getTime() / 1000);
+    expect(h.runs.mock.calls[0]).toEqual([
+      at,
+      {
+        build: {
+          rooms: [
+            {
+              id: 1,
+              name: "Obývák",
+              valves: ["number.luftator_obyvak"],
+              sensors: [{ entityId: "sensor.obyvak_co2", attribute: null }],
+            },
+            {
+              id: 2,
+              name: "Ložnice",
+              valves: ["number.luftator_loznice"],
+              sensors: [{ entityId: "sensor.loznice_co2", attribute: null }],
+            },
+          ],
+          valves: { "number.luftator_obyvak": 0, "number.luftator_loznice": 0 },
+          params: expect.objectContaining({ th1: 800 }),
+        },
+      },
+    ]);
+    expect(h.runs.mock.calls[1]).toEqual([
+      at,
+      {
+        i: {
+          s: { "sensor.obyvak_co2": 700, "sensor.loznice_co2": 600 },
+          p: 2,
+          tz: new Date(2026, 10, 26, 12, 0, 0).getTimezoneOffset(),
+        },
+        o: { b: expect.any(String), p: expect.any(Number) },
+      },
+    ]);
+    // Three runs, ten seconds apart, after the build.
+    expect(h.runs.mock.calls.map(([time]) => time - at)).toEqual([0, 0, 10, 20]);
   });
 
   it("forgets the valve positions when it stops", async () => {

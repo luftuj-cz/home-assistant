@@ -1548,7 +1548,7 @@
     "journal": {
       "legend": "Journal",
       "title": "Decisions of automatic control",
-      "description": "Changes only, for the last 7 days. The download also holds the chart's minute samples; both are in the bug report bundle.",
+      "description": "Changes only, for the last 7 days. The download also holds the chart's minute samples and a record of every run that replays in the Algo CO2 simulator; all of it is in the bug report bundle.",
       "download": "Download",
       "downloadFailed": "Could not download the journal.",
       "loadFailed": "Could not load the journal.",

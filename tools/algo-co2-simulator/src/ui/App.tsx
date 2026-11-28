@@ -7,6 +7,7 @@ import { DecisionLog } from "./DecisionLog.tsx";
 import { FloorPlan } from "./FloorPlan.tsx";
 import { HruPanel } from "./HruPanel.tsx";
 import { ParameterDrawer } from "./ParameterDrawer.tsx";
+import { ReplayDialog } from "./ReplayDialog.tsx";
 import { RoomPanel } from "./RoomPanel.tsx";
 import { TopBar } from "./TopBar.tsx";
 import { useSimulation } from "./useSimulation.ts";
@@ -22,6 +23,7 @@ export function App() {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [selectionHouseId, setSelectionHouseId] = useState(houseId);
   const [parametersOpen, setParametersOpen] = useState(false);
+  const [replayOpen, setReplayOpen] = useState(false);
   const { ref: topBarRef, height: topBarHeight } = useElementSize();
   const drawerDocked =
     useMediaQuery(DOCKED_DRAWER_QUERY, true, { getInitialValueInEffect: false }) ?? true;
@@ -36,7 +38,11 @@ export function App() {
   return (
     <Stack gap="md" p="md">
       <Box ref={topBarRef}>
-        <TopBar controls={controls} onOpenParameters={() => setParametersOpen(true)} />
+        <TopBar
+          controls={controls}
+          onOpenParameters={() => setParametersOpen(true)}
+          onOpenReplay={() => setReplayOpen(true)}
+        />
       </Box>
       <Stack
         className="sim-content"
@@ -67,6 +73,7 @@ export function App() {
         onClose={() => setParametersOpen(false)}
         controls={controls}
       />
+      <ReplayDialog opened={replayOpen} onClose={() => setReplayOpen(false)} />
     </Stack>
   );
 }

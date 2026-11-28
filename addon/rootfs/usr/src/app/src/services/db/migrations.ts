@@ -403,6 +403,19 @@ export const migrations: Migration[] = [
       )`,
     ],
   },
+  {
+    id: "021_automatic_runs",
+    statements: [
+      // Every run of automatic control: what changed in its inputs and decisions, so a downloaded log replays
+      // exactly in the Algo CO2 simulator. Kept 7 days by the application; measured at 2–5 MB a week for 3–11
+      // rooms. Pruned by id, which follows time, so no index on "at" is needed.
+      `CREATE TABLE IF NOT EXISTS automatic_runs (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        data TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 export function applyMigrations(database: DatabaseType): void {

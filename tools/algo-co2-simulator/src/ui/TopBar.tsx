@@ -14,9 +14,10 @@ const SELECT_STYLE = { flex: "1 1 150px", maxWidth: 260 };
 interface TopBarProps {
   controls: SimulationControls;
   onOpenParameters: () => void;
+  onOpenReplay: () => void;
 }
 
-export function TopBar({ controls, onOpenParameters }: Readonly<TopBarProps>) {
+export function TopBar({ controls, onOpenParameters, onOpenReplay }: Readonly<TopBarProps>) {
   const { house, houses, scenarioId, snapshot, playing, speed } = controls;
 
   const scenarios = [
@@ -96,6 +97,9 @@ export function TopBar({ controls, onOpenParameters }: Readonly<TopBarProps>) {
         </Button>
         <Button variant="default" onClick={onOpenParameters}>
           Parametry
+        </Button>
+        <Button variant="default" onClick={onOpenReplay}>
+          Přehrát log
         </Button>
       </Group>
     </Group>
