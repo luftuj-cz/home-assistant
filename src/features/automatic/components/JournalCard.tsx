@@ -31,10 +31,21 @@ function time(at: string, language: string): string {
   return sameDay ? clock : `${date.toLocaleDateString(language)} ${clock}`;
 }
 
-function valveMoves(raw: unknown): string {
-  const valves = (raw as { entityId: string; from: number | null; to: number }[] | undefined) ?? [];
+interface ValveMove {
+  entityId: string;
+  from: number | null;
+  to: number;
+  /** Put back after someone moved it in Home Assistant, not an engine decision. */
+  corrected?: boolean;
+}
+
+function valveMoves(raw: unknown, t: TFunction): string {
+  const valves = (raw as ValveMove[] | undefined) ?? [];
   return valves
-    .map((valve) => `${valve.entityId}: ${valve.from ?? "?"}° → ${valve.to}°`)
+    .map((valve) => {
+      const move = `${valve.entityId}: ${valve.from ?? "?"}° → ${valve.to}°`;
+      return valve.corrected ? `${move} (${t("automatic.journal.corrected")})` : move;
+    })
     .join(", ");
 }
 
@@ -46,9 +57,9 @@ function summary(entry: JournalEntry, t: TFunction): string {
         to: t(`automatic.branches.${String(data.to)}`),
       });
     case "valves":
-      return valveMoves(data.valves);
+      return valveMoves(data.valves, t);
     case "defaults":
-      return `${t(`automatic.journal.defaultsCauses.${String(data.cause)}`)}: ${valveMoves(data.valves)}`;
+      return `${t(`automatic.journal.defaultsCauses.${String(data.cause)}`)}: ${valveMoves(data.valves, t)}`;
     case "power": {
       const unit = data.unit as { from: number; to: number } | null;
       const review = data.review as { lane: string } | null;

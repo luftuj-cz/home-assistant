@@ -1585,6 +1585,7 @@
       },
       "canRun": "can run again",
       "stop": "taken over by {{source}}",
+      "corrected": "corrected",
       "rooms": {
         "created": "room {{name}} added",
         "updated": "room {{name}} edited",

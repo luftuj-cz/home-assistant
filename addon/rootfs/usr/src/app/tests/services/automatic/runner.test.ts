@@ -633,3 +633,201 @@ describe("AutomaticRunner default positions", () => {
     expect(writesTo(exhaust)).toEqual([0, 0]);
   });
 });
+
+/** The valves of the set-up rooms stay where the engine wants them, whoever moves them in Home Assistant. */
+describe("AutomaticRunner holding its valves", () => {
+  let cleanup: () => void;
+  let runnerModule: RunnerModule;
+
+  beforeEach(async () => {
+    const temp = await setupTempDatabase();
+    cleanup = temp.cleanup;
+    runnerModule = await import("../../../src/services/automatic/runner.js");
+  });
+
+  afterEach(() => cleanup());
+
+  const obyvak = "number.luftator_obyvak";
+  const rooms = [room(1, "Obývák", [obyvak], ["sensor.obyvak_co2"])];
+
+  /** Good air and a quiet engine: nothing it decides moves the valve during these tests. */
+  function setUp() {
+    const h = house({ rooms });
+    h.co2.set("sensor.obyvak_co2", 600);
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const runner = new runnerModule.AutomaticRunner({
+      ...h.deps,
+      logger: logger as never,
+      valveDefaults: () => [],
+    });
+    function writes() {
+      return h.valves.setValue.mock.calls.filter(([id]) => id === obyvak).map(([, value]) => value);
+    }
+    async function run(seconds = 10) {
+      const reason = await runner.tick();
+      h.advance(seconds);
+      return reason;
+    }
+    return { h, runner, writes, run };
+  }
+
+  it("writes a valve moved by hand back on the next run", async () => {
+    const { h, writes, run } = setUp();
+    await run();
+    expect(writes()).toEqual([]);
+
+    h.positions.set(obyvak, 60);
+    await run();
+    expect(writes()).toEqual([0]);
+    expect(h.positions.get(obyvak)).toBe(0);
+    expect(h.journal).toHaveBeenCalledWith(
+      "valves",
+      expect.objectContaining({ valves: [{ entityId: obyvak, from: 60, to: 0, corrected: true }] }),
+      expect.any(Date),
+    );
+  });
+
+  it("puts back a valve an automation opened right after the takeover", async () => {
+    const { h, writes, run } = setUp();
+    h.positions.set(obyvak, 45);
+    await run();
+    // The engine started from 45° and keeps it while nothing changes.
+    expect(writes()).toEqual([]);
+
+    h.positions.set(obyvak, 0);
+    await run();
+    expect(writes()).toEqual([45]);
+  });
+
+  it("writes nothing while the positions match", async () => {
+    const { writes, run } = setUp();
+    for (let i = 0; i < 6; i += 1) await run();
+    expect(writes()).toEqual([]);
+  });
+
+  it("gives a written valve 30 s to report before writing it again", async () => {
+    const { h, writes, run } = setUp();
+    await run();
+    h.positions.set(obyvak, 60);
+    // The device does not report the write: Home Assistant keeps saying 60°.
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => ({
+      entity_id: entityId,
+      state: String(value),
+      attributes: {},
+    }));
+    await run(); // the write
+    expect(writes()).toEqual([0]);
+    await run(); // 10 s after it
+    await run(); // 20 s
+    expect(writes()).toEqual([0]);
+    await run(); // 30 s: it never got there, write again
+    expect(writes()).toEqual([0, 0]);
+  });
+
+  it("writes a new engine position at once, grace or not", async () => {
+    const loznice = "number.luftator_loznice";
+    const h = house({
+      rooms: [rooms[0]!, room(2, "Ložnice", [loznice], ["sensor.loznice_co2"])],
+    });
+    h.co2.set("sensor.obyvak_co2", 600);
+    // Ložnice is above TH2 from the start: at 120 s the engine opens it and partly closes Obývák.
+    h.co2.set("sensor.loznice_co2", 1300);
+    const runner = new runnerModule.AutomaticRunner({ ...h.deps, valveDefaults: () => [] });
+    for (let t = 0; t < 110; t += 10) {
+      await runner.tick();
+      h.advance(10);
+    }
+    // At 110 s someone moves Obývák to 60°, and from now on the devices report nothing.
+    h.positions.set(obyvak, 60);
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => ({
+      entity_id: entityId,
+      state: String(value),
+      attributes: {},
+    }));
+    await runner.tick(); // 110 s: put back to 0°
+    h.advance(10);
+    await runner.tick(); // 120 s: the engine wants 45°, inside the grace of the 0° write
+    const writes = h.valves.setValue.mock.calls
+      .filter(([id]) => id === obyvak)
+      .map(([, value]) => value);
+    expect(writes).toEqual([0, 45]);
+    expect(runner.status().branch).toBe("th2");
+  });
+
+  it("leaves the valves alone while it cannot run", async () => {
+    const { h, writes, run } = setUp();
+    await run();
+    h.co2.set("sensor.obyvak_co2", null);
+    expect(await run()).toBe("noReadings");
+    h.positions.set(obyvak, 60);
+    await run();
+    await run();
+    expect(writes()).toEqual([]);
+    expect(h.positions.get(obyvak)).toBe(60);
+  });
+
+  it("shows the real position while putting it back fails", async () => {
+    const { h, runner, run } = setUp();
+    await run();
+    h.positions.set(obyvak, 60);
+    h.valves.setValue.mockRejectedValue(new Error("unavailable"));
+    await run();
+    const valve = runner.status().rooms[0]!.valves[0]!;
+    expect(valve).toEqual({ entityId: obyvak, position: 60 });
+  });
+
+  it("does not rewrite a valve that rounds to its step or stops at its range", async () => {
+    const h = house({ rooms });
+    h.co2.set("sensor.obyvak_co2", 600);
+    // A LUFTaTOR Control: 0–90° in steps of 5°, so the engine's 33° reads back as 35°.
+    h.valves.getSnapshot.mockImplementation(async () =>
+      [...h.positions].map(([entity_id, value]) => ({
+        entity_id,
+        state: String(value),
+        attributes: { min: 0, max: 90, step: 5 },
+      })),
+    );
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => {
+      const reported = Math.min(90, Math.round(value / 5) * 5);
+      h.positions.set(entityId, reported);
+      return { entity_id: entityId, state: String(reported), attributes: {} };
+    });
+    const runner = new runnerModule.AutomaticRunner({ ...h.deps, valveDefaults: () => [] });
+    await runner.tick();
+    const engineValve = (
+      runner as unknown as { setup: { valves: Map<string, { value: number }> } }
+    ).setup.valves.get(obyvak)!;
+
+    // Under 120 s: past that, good air makes the engine open the valve itself.
+    for (const target of [33, 95]) {
+      engineValve.value = target;
+      for (let i = 0; i < 5; i += 1) {
+        h.advance(10);
+        await runner.tick();
+      }
+    }
+    const writes = h.valves.setValue.mock.calls
+      .filter(([id]) => id === obyvak)
+      .map(([, value]) => value);
+    // One write each, then the rounded 35° and the clamped 90° count as there.
+    expect(writes).toEqual([33, 95]);
+  });
+
+  it("still puts back a moved valve that has a step", async () => {
+    const h = house({ rooms });
+    h.co2.set("sensor.obyvak_co2", 600);
+    h.valves.getSnapshot.mockImplementation(async () =>
+      [...h.positions].map(([entity_id, value]) => ({
+        entity_id,
+        state: String(value),
+        attributes: { min: 0, max: 90, step: 5 },
+      })),
+    );
+    const runner = new runnerModule.AutomaticRunner({ ...h.deps, valveDefaults: () => [] });
+    await runner.tick();
+    h.positions.set(obyvak, 5);
+    h.advance(10);
+    await runner.tick();
+    expect(h.valves.setValue).toHaveBeenCalledWith(obyvak, 0);
+  });
+});

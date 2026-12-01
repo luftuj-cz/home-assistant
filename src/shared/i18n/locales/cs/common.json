@@ -1607,6 +1607,7 @@
       },
       "canRun": "zase může běžet",
       "stop": "převzal zdroj {{source}}",
+      "corrected": "opraveno",
       "rooms": {
         "created": "přidána místnost {{name}}",
         "updated": "upravena místnost {{name}}",

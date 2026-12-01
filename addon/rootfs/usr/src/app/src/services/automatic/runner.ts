@@ -48,6 +48,13 @@ export type CannotRunReason = "noRooms" | "noReadings" | "noPowerMax" | "hruUnav
  */
 const HRU_READ_MAX_AGE_MS = 60_000;
 
+/**
+ * After writing a valve, how long Home Assistant may keep reporting the old position before the runner writes it
+ * again. Devices report a new position late (about 14 s seen on a LUFTaTOR Control); twice that, and a device that
+ * never gets there is still written again.
+ */
+const VALVE_REPORT_GRACE_MS = 30_000;
+
 /** How often the run log saves the engine's state, so a replay can start there once older records are pruned. */
 const CHECKPOINT_INTERVAL_S = 3600;
 
@@ -182,6 +189,24 @@ function position(snapshot: ValveSnapshot | undefined): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+function numericAttribute(snapshot: ValveSnapshot, name: string): number | undefined {
+  const value = Number(snapshot.attributes?.[name]);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Whether a reported position is where a write of `target` can put the valve. A valve rounds to its step (5° on a
+ * LUFTaTOR Control) and stays within its range, so a 33° parameter reads back as 35° and 95° as 90°; comparing exactly
+ * would write such a valve again every grace period for ever.
+ */
+function reportedAt(snapshot: ValveSnapshot, reported: number, target: number): boolean {
+  const min = numericAttribute(snapshot, "min") ?? Number.NEGATIVE_INFINITY;
+  const max = numericAttribute(snapshot, "max") ?? Number.POSITIVE_INFINITY;
+  const step = numericAttribute(snapshot, "step") ?? 0;
+  const reachable = Math.min(Math.max(target, min), max);
+  return Math.abs(reported - reachable) < Math.max(step, Number.EPSILON);
+}
+
 /**
  * Runs LUFTaTOR Algo CO2 against the set-up rooms. It has no timer: the scheduler activates it when automatic
  * control becomes the active source, ticks it every 10 s, and deactivates it when another source wins. Each
@@ -198,6 +223,8 @@ export class AutomaticRunner {
   private readonly lastKnownPositions = new Map<string, number>();
   /** Valves whose last write failed: logged once until a write succeeds, not on every tick. */
   private readonly failingValves = new Set<string>();
+  /** The runner's last successful write per valve, for the grace before Home Assistant reports it. */
+  private readonly writtenAt = new Map<string, { value: number; at: number }>();
   /** A pass over every default is due for this cause: set on takeover and on entering the safe state. */
   private defaultsDue: DefaultsCause | null = null;
   /** Single defaults still to write, a changed one or a failed write, with the cause they were due for. */
@@ -280,6 +307,7 @@ export class AutomaticRunner {
     // Another source moves the valves now; the next stretch reads them again.
     this.lastKnownPositions.clear();
     this.failingValves.clear();
+    this.writtenAt.clear();
     this.defaultsDue = null;
     this.pendingDefaults.clear();
     this.failingDefaults.clear();
@@ -313,6 +341,7 @@ export class AutomaticRunner {
     const valves = new Map<string, Valve>();
     // Positions from an earlier engine may be out of date; a valve without a fresh one is written on the first run.
     this.lastKnownPositions.clear();
+    this.writtenAt.clear();
 
     let snapshot: ValveSnapshot[] = [];
     try {
@@ -544,20 +573,56 @@ export class AutomaticRunner {
     }
   }
 
+  /**
+   * Puts every valve of the set-up rooms where the engine wants it: a new engine position, or a valve someone moved in
+   * Home Assistant (by hand, an automation). The position found is not given to the engine. A valve just written gets
+   * `VALVE_REPORT_GRACE_MS` to report it before the same position is written again.
+   */
   private async writeValves(setup: EngineSetup, generation: number) {
-    const moved: { entityId: string; from: number | null; to: number }[] = [];
+    const moved: { entityId: string; from: number | null; to: number; corrected?: true }[] = [];
+    let reported = new Map<string, ValveSnapshot>();
+    try {
+      reported = new Map((await this.deps.valves.getSnapshot()).map((v) => [v.entity_id, v]));
+    } catch (error) {
+      // Without the snapshot the run goes by the positions it knows, as before.
+      this.deps.logger.debug({ error }, "Automatic control: no valve snapshot for this run");
+    }
+    const nowMs = this.now().getTime();
     for (const [entityId, valve] of setup.valves) {
       // Another source took over while this run was writing: its values stay.
       if (generation !== this.generation) break;
-      const known = this.lastKnownPositions.get(entityId) ?? null;
-      if (known === valve.value) continue;
+      const believed = this.lastKnownPositions.get(entityId) ?? null;
+      const snapshot = reported.get(entityId);
+      const found = position(snapshot);
+      const known = found ?? believed;
+      if (
+        known === valve.value ||
+        (snapshot && found !== null && reportedAt(snapshot, found, valve.value))
+      ) {
+        if (known !== null) this.lastKnownPositions.set(entityId, known);
+        continue;
+      }
+      const written = this.writtenAt.get(entityId);
+      if (written?.value === valve.value && nowMs - written.at < VALVE_REPORT_GRACE_MS) {
+        // Written moments ago; Home Assistant has not reported it yet.
+        continue;
+      }
+      if (known !== null) this.lastKnownPositions.set(entityId, known);
+      // The engine did not change its mind: the valve was moved outside automatic control.
+      const corrected = believed === valve.value || written?.value === valve.value;
       try {
         await this.deps.valves.setValue(entityId, valve.value);
         this.lastKnownPositions.set(entityId, valve.value);
+        this.writtenAt.set(entityId, { value: valve.value, at: nowMs });
         this.failingValves.delete(entityId);
-        moved.push({ entityId, from: known, to: valve.value });
+        moved.push({
+          entityId,
+          from: known,
+          to: valve.value,
+          ...(corrected ? { corrected: true } : {}),
+        });
       } catch (error) {
-        // Left as unknown, so the next tick tries again; logged once, an unavailable valve fails every tick.
+        // Left as it is, so the next tick tries again; logged once, an unavailable valve fails every tick.
         if (this.failingValves.has(entityId)) {
           this.deps.logger.debug(
             { error, entityId },
