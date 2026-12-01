@@ -55,6 +55,7 @@ describe("HRU read failures", () => {
       getFormattedActiveMode: () => "manual",
       getBoostRemainingMinutes: () => 0,
       getActiveBoostName: () => null,
+      onActiveStateChange: () => () => {},
     };
     monitor = new HruMonitor(
       hruService,

@@ -129,6 +129,10 @@ export class TimelineScheduler {
   private schedulerTimer: NodeJS.Timeout | null = null;
   private keepAliveTimer: NodeJS.Timeout | null = null;
   private lastActiveState: ActiveState | null = null;
+  /** Told when the active state changes, so MQTT can publish the mode without waiting for a unit read. */
+  private readonly activeStateListeners = new Set<() => void>();
+  /** What the listeners were last told about: the displayed mode, the boost name and the boost's end. */
+  private lastNotifiedStateKey: string | null = null;
   // In-memory (deliberately NOT persisted): resets on process restart so the
   // active mode's scripts re-fire after an add-on restart, re-syncing the
   // external hardware to the current scene.
@@ -177,6 +181,43 @@ export class TimelineScheduler {
   // noinspection JSUnusedGlobalSymbols
   public getActiveState(): ActiveState | null {
     return this.lastActiveState;
+  }
+
+  /** Calls `listener` whenever the displayed mode, the boost name or the boost's end changes. */
+  public onActiveStateChange(listener: () => void): () => void {
+    this.activeStateListeners.add(listener);
+    return () => this.activeStateListeners.delete(listener);
+  }
+
+  /**
+   * Records the active state and tells the listeners when what MQTT shows of it changed. The boost's end is part of
+   * the key, so a new boost of the same mode is published too; the remaining minutes are not, so the countdown does
+   * not publish every minute.
+   */
+  private setActiveState(state: ActiveState): void {
+    this.lastActiveState = state;
+    if (this.activeStateListeners.size === 0) return;
+    let key: string;
+    try {
+      key = JSON.stringify([
+        this.getFormattedActiveMode(),
+        this.getActiveBoostName(),
+        this.settingsRepo.getTimelineOverride()?.endTime ?? null,
+      ]);
+    } catch (err) {
+      // Telling MQTT is a courtesy: the evaluation that recorded the state must not fail over it.
+      this.logger.error({ err }, "TimelineScheduler: could not describe the active state");
+      return;
+    }
+    if (key === this.lastNotifiedStateKey) return;
+    this.lastNotifiedStateKey = key;
+    for (const listener of this.activeStateListeners) {
+      try {
+        listener();
+      } catch (err) {
+        this.logger.error({ err }, "TimelineScheduler: an active state listener failed");
+      }
+    }
   }
 
   public getFormattedActiveMode(): string {
@@ -263,7 +304,7 @@ export class TimelineScheduler {
 
     if (!activePayload) {
       this.logger.debug("TimelineScheduler: no active event or boost for current time");
-      this.lastActiveState = { source: "manual", modeName: undefined };
+      this.setActiveState({ source: "manual", modeName: undefined });
       // Nothing active: clear the fired-activation marker so the next real
       // activation always runs its scripts.
       this.lastScriptActivationKey = null;
@@ -395,14 +436,14 @@ export class TimelineScheduler {
     }
     if (!reason) {
       this.safeStateApplied = false;
-      this.lastActiveState = { source: "automatic", modeName: undefined };
+      this.setActiveState({ source: "automatic", modeName: undefined });
       return;
     }
     const safeState = this.resolveSafeStatePayload(this.getCurrentUnitId());
     if (safeState) {
       await this.applyEventValues(safeState, throwOnApplyError);
     } else {
-      this.lastActiveState = { source: "fallback", modeName: undefined };
+      this.setActiveState({ source: "fallback", modeName: undefined });
     }
   }
 
@@ -996,7 +1037,7 @@ export class TimelineScheduler {
 
     if (!hasValves && !hasHru) {
       this.logger.debug({ source, id }, "TimelineScheduler: active state has no HRU/valve payload");
-      this.lastActiveState = { source, modeName, customTimelineName };
+      this.setActiveState({ source, modeName, customTimelineName });
       return;
     }
 
@@ -1041,7 +1082,7 @@ export class TimelineScheduler {
     // modeName describes the HRU mode/boost, not individual valve positions, so
     // it shouldn't stay stuck on the old value just because one valve lagged.
     if (!hasHru || !hruApplyError) {
-      this.lastActiveState = { source, modeName, customTimelineName };
+      this.setActiveState({ source, modeName, customTimelineName });
     }
 
     if (throwOnApplyError && firstApplyError) {

@@ -53,6 +53,7 @@ describe("HruMonitor when the HRU settings change mid-read", () => {
       getFormattedActiveMode: () => "manual",
       getBoostRemainingMinutes: () => 0,
       getActiveBoostName: () => null,
+      onActiveStateChange: () => () => {},
     };
     monitor = new HruMonitor(
       hruService,
