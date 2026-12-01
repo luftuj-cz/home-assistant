@@ -776,7 +776,7 @@ describe("AutomaticRunner holding its valves", () => {
     expect(valve).toEqual({ entityId: obyvak, position: 60 });
   });
 
-  it("does not rewrite a valve that rounds to its step or stops at its range", async () => {
+  it("does not rewrite a valve that rounds to its step", async () => {
     const h = house({ rooms });
     h.co2.set("sensor.obyvak_co2", 600);
     // A LUFTaTOR Control: 0–90° in steps of 5°, so the engine's 33° reads back as 35°.
@@ -788,7 +788,7 @@ describe("AutomaticRunner holding its valves", () => {
       })),
     );
     h.valves.setValue.mockImplementation(async (entityId: string, value: number) => {
-      const reported = Math.min(90, Math.round(value / 5) * 5);
+      const reported = Math.round(value / 5) * 5;
       h.positions.set(entityId, reported);
       return { entity_id: entityId, state: String(reported), attributes: {} };
     });
@@ -799,18 +799,84 @@ describe("AutomaticRunner holding its valves", () => {
     ).setup.valves.get(obyvak)!;
 
     // Under 120 s: past that, good air makes the engine open the valve itself.
-    for (const target of [33, 95]) {
-      engineValve.value = target;
-      for (let i = 0; i < 5; i += 1) {
-        h.advance(10);
-        await runner.tick();
-      }
+    engineValve.value = 33;
+    for (let i = 0; i < 10; i += 1) {
+      h.advance(10);
+      await runner.tick();
     }
     const writes = h.valves.setValue.mock.calls
       .filter(([id]) => id === obyvak)
       .map(([, value]) => value);
-    // One write each, then the rounded 35° and the clamped 90° count as there.
-    expect(writes).toEqual([33, 95]);
+    expect(writes).toEqual([33]);
+  });
+
+  it("stops writing a valve that never reports, and starts again once it moves", async () => {
+    const h = house({ rooms });
+    h.co2.set("sensor.obyvak_co2", 600);
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const runner = new runnerModule.AutomaticRunner({
+      ...h.deps,
+      logger: logger as never,
+      valveDefaults: () => [],
+    });
+    await runner.tick();
+    // The controller is off: Home Assistant keeps saying 60° whatever is written.
+    h.positions.set(obyvak, 60);
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => ({
+      entity_id: entityId,
+      state: String(value),
+      attributes: {},
+    }));
+    function writes() {
+      return h.valves.setValue.mock.calls.filter(([id]) => id === obyvak).length;
+    }
+    // Under 120 s of good air, so the engine keeps wanting 0°.
+    for (let i = 0; i < 11; i += 1) {
+      h.advance(10);
+      await runner.tick();
+    }
+    // Written at 10, 40 and 70 s, then given up.
+    expect(writes()).toBe(3);
+    const warned = logger.warn.mock.calls.filter(([, message]) =>
+      String(message).includes("does not report the position"),
+    );
+    expect(warned).toHaveLength(1);
+    const journalled = h.journal.mock.calls.filter(([kind]) => kind === "valves");
+    expect(journalled).toHaveLength(3);
+
+    // Someone moves it: it is listening again, so it is put back.
+    h.positions.set(obyvak, 30);
+    await runner.tick();
+    expect(writes()).toBe(4);
+  });
+
+  it("marks a correction as such when the first try failed", async () => {
+    const { h, run } = setUp();
+    await run();
+    h.positions.set(obyvak, 60);
+    h.valves.setValue.mockRejectedValueOnce(new Error("Home Assistant unavailable"));
+    await run();
+    await run();
+    expect(h.journal).toHaveBeenCalledWith(
+      "valves",
+      expect.objectContaining({ valves: [{ entityId: obyvak, from: 60, to: 0, corrected: true }] }),
+      expect.any(Date),
+    );
+  });
+
+  it("does not stretch the wait when the clock is set back", async () => {
+    const { h, writes, run } = setUp();
+    await run();
+    h.positions.set(obyvak, 60);
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => ({
+      entity_id: entityId,
+      state: String(value),
+      attributes: {},
+    }));
+    await run(); // written
+    h.advance(-600); // NTP sets the clock ten minutes back
+    await run();
+    expect(writes()).toEqual([0, 0]);
   });
 
   it("still puts back a moved valve that has a step", async () => {
