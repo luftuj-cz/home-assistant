@@ -482,13 +482,21 @@ export class MqttService extends EventEmitter {
     const seasonName =
       seasonKey && seasonKey !== "-" ? this.resolveSeasonName(seasonKey, lang) : seasonKey;
 
+    // While the unit does not answer its values go out as null: the sensors' templates then find the key (an
+    // unknown value) instead of logging a missing attribute on every publish.
+    const offline = state.unit_online === false;
+    const unitNulls = offline
+      ? Object.fromEntries(unit.variables.map((variable) => [variable.name, null]))
+      : {};
+
     const payload = JSON.stringify({
+      ...unitNulls,
       ...state,
       ...localizedVariables,
       ...this.customOverrideStateFields(),
       active_season: seasonName,
       active_season_key: seasonKey,
-      mode: resolvedRawMode,
+      mode: resolvedRawMode ?? (offline ? null : undefined),
       mode_formatted: resolvedModeFormatted,
       native_mode_formatted: resolvedNativeMode,
       mode_display: resolvedModeFormatted ?? resolvedNativeMode ?? resolvedRawMode,
@@ -1026,9 +1034,11 @@ export class MqttService extends EventEmitter {
   /**
    * Stores the override and applies it at once, the way the HTTP boost does:
    * if the apply fails - a configured valve missing from Home Assistant, the
-   * HRU unreachable - the previous override is restored and re-applied, so a
-   * button press cannot leave the dashboard showing a boost that never reached
-   * the hardware. The failure is logged; a button has no other reply channel.
+   * HRU rejecting the values - the previous override is restored and
+   * re-applied, so a button press cannot leave the dashboard showing a boost
+   * that never reached the hardware. A unit that does not answer is not a
+   * failure: the boost runs on the valves and the scheduler keeps writing the
+   * unit. The failure is logged; a button has no other reply channel.
    */
   private async applyBoostOverride(override: NonNullable<TimelineOverride>): Promise<void> {
     const previous = this.settingsRepo.getTimelineOverride();

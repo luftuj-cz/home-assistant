@@ -146,3 +146,16 @@ describe("active mode of automatic control", () => {
     });
   });
 });
+
+describe("publishState while the unit does not answer", () => {
+  it("sends the unit's values as null, so Home Assistant's templates find every key", async () => {
+    const payload = await publish({ unit_online: false, mode_formatted: "Bezpečný režim" });
+    expect(payload).toMatchObject({ bypass: null, mode: null, unit_online: false });
+    expect(payload.mode_display).toBe("Bezpečný režim");
+  });
+
+  it("leaves the values out of an online state that does not carry them", async () => {
+    const payload = await publish({ unit_online: true, mode_formatted: "Bezpečný režim" });
+    expect(payload).not.toHaveProperty("bypass");
+  });
+});

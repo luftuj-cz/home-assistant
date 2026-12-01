@@ -41,27 +41,33 @@ import { INFINITE_BOOST_DURATION_MINUTES } from "../constants.js";
 import { Mutex } from "../utils/mutex.js";
 
 /**
+ * Which apply failures an evaluation rethrows: none (the 10 s tick), all but an unreachable unit (a user's action:
+ * the mode runs on the valves and the tick retries the unit), or all (commissioning and a mode's test, which exist to
+ * check the unit).
+ */
+type ApplyFailures = "ignore" | "tolerateUnitOutage" | "throw";
+
+/**
+ * A unit write that failed because the unit did not answer (refused connection, timeout, a gateway reporting no
+ * answer), not because it answered and rejected the values (a Modbus exception): only the first is worth running
+ * the mode on and retrying.
+ */
+function isUnitUnreachable(error: Error | null): boolean {
+  if (!(error instanceof HruConnectionError)) return false;
+  const code = classifyModbusError(error.cause);
+  // 10 and 11 come from a TCP-to-RTU gateway whose unit behind it did not answer: an outage, not a rejection.
+  return !code.startsWith("MODBUS_EXCEPTION_") || GATEWAY_NO_ANSWER.has(code);
+}
+
+const GATEWAY_NO_ANSWER = new Set(["MODBUS_EXCEPTION_10", "MODBUS_EXCEPTION_11"]);
+
+/**
  * "fallback" is the automatic safe state: distinct from "manual" so the
  * dashboard and MQTT never present an automatic low state as user control.
  * "custom" is a custom timeline overriding the season schedule.
  * "automatic" is automatic control (LUFTaTOR Algo CO2): the built-in mode
  * "Automatika" in the schedule, or no schedule event at all.
  */
-/**
- * Which apply failures an evaluation rethrows: none (the 10 s tick), all but an unreachable unit (a user's action:
- * the mode runs on the valves and the tick retries the unit), or all (commissioning, which exists to check the unit).
- */
-type ApplyFailures = "ignore" | "tolerateUnitOutage" | "throw";
-
-/**
- * A unit write that failed because the unit did not answer (refused connection, timeout), not because it answered
- * and rejected the values (a Modbus exception): only the first is worth running the mode on and retrying.
- */
-function isUnitUnreachable(error: Error | null): boolean {
-  if (!(error instanceof HruConnectionError)) return false;
-  return !classifyModbusError(error.cause).startsWith("MODBUS_EXCEPTION_");
-}
-
 export type TimelineSource = "manual" | "schedule" | "boost" | "fallback" | "custom" | "automatic";
 
 /** Setpoint written by the safe state, clamped into the unit's declared range. */
@@ -1105,7 +1111,7 @@ export class TimelineScheduler {
     // values (any other error) keeps the old name, so the dashboard/MQTT do not
     // claim a mode the unit rejected. A partial valve failure doesn't gate this:
     // modeName describes the HRU mode/boost, not individual valve positions.
-    if (!hasHru || !hruApplyError || unitUnreachable) {
+    if (!hasHru || !hruApplyError || (unitUnreachable && failures !== "throw")) {
       this.setActiveState({ source, modeName, customTimelineName });
     }
 

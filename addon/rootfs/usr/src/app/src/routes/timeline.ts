@@ -900,7 +900,8 @@ export function createTimelineRouter(
         logger.info({ durationMinutes, endTime }, "Timeline test mode activated");
 
         try {
-          await timelineScheduler.executeScheduledEventOrThrow();
+          // A test exists to try the values on the unit: an unreachable unit is an error here, not a mode to keep.
+          await timelineScheduler.executeScheduledEventOrThrow({ strictUnit: true });
         } catch (error) {
           await rollbackTimelineOverride(currentOverrideRaw, "test_mode", error);
         }

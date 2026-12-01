@@ -90,10 +90,20 @@ describe("TimelineScheduler during a unit outage", () => {
     expect(writeValues).toHaveBeenLastCalledWith(expect.objectContaining({ power: 80 }));
   });
 
-  it("fails for commissioning, which checks the unit", async () => {
+  it("fails for commissioning and a mode's test, which check the unit", async () => {
     await expect(
       scheduler.executeScheduledEventOrThrow({ strictUnit: true }),
     ).rejects.toBeInstanceOf(HruConnectionError);
+    expect(scheduler.getActiveState()).toBeNull();
+  });
+
+  it("treats a gateway reporting that the unit behind it did not answer as an outage", async () => {
+    const noAnswer = Object.assign(new Error("Gateway target device failed to respond"), {
+      modbusCode: 11,
+    });
+    writeValues.mockRejectedValue(new HruConnectionError("Failed to write HRU values", noAnswer));
+    await expect(scheduler.executeScheduledEventOrThrow()).resolves.toBeUndefined();
+    expect(scheduler.getActiveState()?.source).toBe("boost");
   });
 
   it("still fails when the unit answered and rejected the values", async () => {
