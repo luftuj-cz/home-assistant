@@ -130,7 +130,7 @@ export class CommissioningRunner {
       "CommissioningRunner: Applying step",
     );
 
-    await this.timelineScheduler.executeScheduledEventOrThrow();
+    await this.timelineScheduler.executeScheduledEventOrThrow({ strictUnit: true });
 
     if (!scheduleNext || !this.isCurrentRun(runId)) {
       return;
@@ -198,6 +198,6 @@ export class CommissioningRunner {
 
   private async restoreScheduledStateOrThrow(): Promise<void> {
     this.settingsRepo.setTimelineOverride(null);
-    await this.timelineScheduler.executeScheduledEventOrThrow();
+    await this.timelineScheduler.executeScheduledEventOrThrow({ strictUnit: true });
   }
 }

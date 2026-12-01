@@ -33,6 +33,8 @@ import { resolveCurrentUnitId } from "./unitResolution.js";
 
 import type { HruVariable } from "../features/hru/hru.definitions.js";
 import { getEffectiveMin, type HruService } from "../features/hru/hru.service.js";
+import { HruConnectionError } from "../shared/errors/apiErrors.js";
+import { classifyModbusError } from "../shared/modbus/client.js";
 import { LANGUAGE_SETTING_KEY, type TimelineMode, type TimelineOverride } from "../types/index.js";
 import type { SettingsRepository } from "../features/settings/settings.repository.js";
 import { INFINITE_BOOST_DURATION_MINUTES } from "../constants.js";
@@ -45,6 +47,21 @@ import { Mutex } from "../utils/mutex.js";
  * "automatic" is automatic control (LUFTaTOR Algo CO2): the built-in mode
  * "Automatika" in the schedule, or no schedule event at all.
  */
+/**
+ * Which apply failures an evaluation rethrows: none (the 10 s tick), all but an unreachable unit (a user's action:
+ * the mode runs on the valves and the tick retries the unit), or all (commissioning, which exists to check the unit).
+ */
+type ApplyFailures = "ignore" | "tolerateUnitOutage" | "throw";
+
+/**
+ * A unit write that failed because the unit did not answer (refused connection, timeout), not because it answered
+ * and rejected the values (a Modbus exception): only the first is worth running the mode on and retrying.
+ */
+function isUnitUnreachable(error: Error | null): boolean {
+  if (!(error instanceof HruConnectionError)) return false;
+  return !classifyModbusError(error.cause).startsWith("MODBUS_EXCEPTION_");
+}
+
 export type TimelineSource = "manual" | "schedule" | "boost" | "fallback" | "custom" | "automatic";
 
 /** Setpoint written by the safe state, clamped into the unit's declared range. */
@@ -274,7 +291,7 @@ export class TimelineScheduler {
 
   public async executeScheduledEvent(): Promise<void> {
     try {
-      await this.executeScheduledEventInternal(false);
+      await this.executeScheduledEventInternal("ignore");
     } catch (criticalError) {
       this.logger.error(
         { criticalError },
@@ -283,21 +300,25 @@ export class TimelineScheduler {
     }
   }
 
-  public async executeScheduledEventOrThrow(): Promise<void> {
-    await this.executeScheduledEventInternal(true);
+  /**
+   * Evaluates and rethrows what failed to apply. An unreachable unit is not a failure unless `strictUnit`: the mode
+   * applies to the valves, is reported, and the 10 s tick keeps writing the unit until it answers.
+   */
+  public async executeScheduledEventOrThrow(options: { strictUnit?: boolean } = {}): Promise<void> {
+    await this.executeScheduledEventInternal(options.strictUnit ? "throw" : "tolerateUnitOutage");
   }
 
-  private executeScheduledEventInternal(throwOnApplyError: boolean): Promise<void> {
-    return this.evaluation.runExclusive(() => this.evaluate(throwOnApplyError));
+  private executeScheduledEventInternal(failures: ApplyFailures): Promise<void> {
+    return this.evaluation.runExclusive(() => this.evaluate(failures));
   }
 
-  private async evaluate(throwOnApplyError: boolean): Promise<void> {
+  private async evaluate(failures: ApplyFailures): Promise<void> {
     await this.reportValveStates();
 
     const activePayload = await this.resolveActiveEvent();
 
     if (activePayload?.source === "automatic") {
-      await this.runAutomatic(throwOnApplyError);
+      await this.runAutomatic(failures);
       return;
     }
     this.automatic?.deactivate(activePayload?.source ?? "manual");
@@ -311,7 +332,7 @@ export class TimelineScheduler {
       return;
     }
 
-    await this.applyEventValues(activePayload, throwOnApplyError);
+    await this.applyEventValues(activePayload, failures);
   }
 
   private scheduleNextTick(): void {
@@ -422,7 +443,7 @@ export class TimelineScheduler {
    * One run of automatic control. When it cannot run, the safe state applies (written once on entry, as for a
    * schedule gap) and the runner keeps the reason for the status.
    */
-  private async runAutomatic(throwOnApplyError: boolean): Promise<void> {
+  private async runAutomatic(failures: ApplyFailures): Promise<void> {
     const runner = this.automatic!;
     // A scriptless activation: consumes the script dedup slot, like a boost.
     this.maybeRunActivationScripts(AUTOMATIC_PAYLOAD, "automatic");
@@ -431,7 +452,7 @@ export class TimelineScheduler {
       reason = await runner.tick();
     } catch (error) {
       this.logger.error({ error }, "TimelineScheduler: automatic control failed");
-      if (throwOnApplyError) throw error;
+      if (failures !== "ignore") throw error;
       return;
     }
     if (!reason) {
@@ -441,7 +462,7 @@ export class TimelineScheduler {
     }
     const safeState = this.resolveSafeStatePayload(this.getCurrentUnitId());
     if (safeState) {
-      await this.applyEventValues(safeState, throwOnApplyError);
+      await this.applyEventValues(safeState, failures);
     } else {
       this.setActiveState({ source: "fallback", modeName: undefined });
     }
@@ -1005,7 +1026,7 @@ export class TimelineScheduler {
 
   private async applyEventValues(
     activePayload: ActivePayload,
-    throwOnApplyError = false,
+    failures: ApplyFailures = "ignore",
   ): Promise<void> {
     const { hruConfig, luftatorConfig, source, id } = activePayload;
     let firstApplyError: Error | null = null;
@@ -1065,7 +1086,10 @@ export class TimelineScheduler {
       hruApplyError = await this.applyHruUpdate(hruConfig, source, id);
     }
 
-    firstApplyError = valveApplyError ?? hruApplyError;
+    // The unit did not answer: the mode still applies (valves written, reported) and the tick retries the unit.
+    const unitUnreachable = isUnitUnreachable(hruApplyError);
+    const hruFailure = unitUnreachable && failures !== "throw" ? null : hruApplyError;
+    firstApplyError = valveApplyError ?? hruFailure;
 
     // The safe state counts as applied only once the unit confirmed the write.
     // Remembering it beforehand meant a Modbus hiccup on that one tick left the
@@ -1075,17 +1099,17 @@ export class TimelineScheduler {
       this.safeStateApplied = true;
     }
 
-    // Only report the new mode/boost name once the HRU side is actually confirmed
-    // applied - reporting it optimistically made the dashboard/MQTT claim a mode
-    // change had happened while the physical HRU write kept failing underneath.
-    // A partial valve failure (e.g. one valve out of several) doesn't gate this:
-    // modeName describes the HRU mode/boost, not individual valve positions, so
-    // it shouldn't stay stuck on the old value just because one valve lagged.
-    if (!hasHru || !hruApplyError) {
+    // Report the new mode/boost name once the HRU side applied, or when the unit
+    // simply does not answer: the mode then runs on the valves, MQTT says the
+    // unit is offline, and the tick keeps writing it. A unit that refused the
+    // values (any other error) keeps the old name, so the dashboard/MQTT do not
+    // claim a mode the unit rejected. A partial valve failure doesn't gate this:
+    // modeName describes the HRU mode/boost, not individual valve positions.
+    if (!hasHru || !hruApplyError || unitUnreachable) {
       this.setActiveState({ source, modeName, customTimelineName });
     }
 
-    if (throwOnApplyError && firstApplyError) {
+    if (failures !== "ignore" && firstApplyError) {
       throw firstApplyError;
     }
   }

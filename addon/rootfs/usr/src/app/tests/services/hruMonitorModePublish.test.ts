@@ -201,7 +201,7 @@ describe("HruMonitor mode publishing", () => {
     expect(executeScript).toHaveBeenCalledTimes(3);
   });
 
-  it("does not publish a new mode with a read older than a minute", async () => {
+  it("publishes a new mode without unit values when the last read is older than a minute", async () => {
     monitor.start();
     await finishRead(0, { $power: 40 });
     await idle();
@@ -210,13 +210,65 @@ describe("HruMonitor mode publishing", () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
     try {
-      mode = "Bezpečný režim";
+      mode = "Manuální režim: Nárazové větrání";
       modeChanged();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(publishState).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(publishState).toHaveBeenCalledTimes(2));
     } finally {
       clock.mockRestore();
     }
+    const state = publishState.mock.calls[1]![0] as Record<string, unknown>;
+    expect(state).toMatchObject({
+      mode_formatted: "Manuální režim: Nárazové větrání",
+      unit_online: false,
+    });
+    expect(state).not.toHaveProperty("power");
+  });
+
+  it("publishes the mode as offline when the first read fails", async () => {
+    executeScript.mockImplementationOnce(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+    monitor.start();
+    await vi.waitFor(() => expect(publishState).toHaveBeenCalledTimes(1));
+    const state = publishState.mock.calls[0]![0] as Record<string, unknown>;
+    expect(state).toMatchObject({ mode_formatted: "Automatika", unit_online: false });
+    expect(state).not.toHaveProperty("power");
+
+    // A mode change during the outage goes out the same way.
+    mode = "Manuální režim: Nárazové větrání";
+    modeChanged();
+    await vi.waitFor(() => expect(publishState).toHaveBeenCalledTimes(2));
+    expect(publishState.mock.calls[1]![0]).toMatchObject({
+      mode_formatted: "Manuální režim: Nárazové větrání",
+      unit_online: false,
+    });
+  });
+
+  it("publishes nothing for a single failed poll after a good read", async () => {
+    monitor.start();
+    await finishRead(0, { $power: 40 });
+    await idle();
+    executeScript.mockImplementationOnce(async () => {
+      throw new Error("timeout");
+    });
+    mqttListeners.get("connect")!();
+    await idle();
+    await Promise.resolve();
+    expect(publishState).toHaveBeenCalledTimes(1);
+    expect(publishState.mock.calls[0]![0]).toMatchObject({ power: 40, unit_online: true });
+  });
+
+  it("publishes the unit values and unit_online again once the unit answers", async () => {
+    executeScript.mockImplementationOnce(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+    monitor.start();
+    await vi.waitFor(() => expect(publishState).toHaveBeenCalledTimes(1));
+    await idle();
+
+    mqttListeners.get("connect")!();
+    await finishRead(0, { $power: 55 });
+    await idle();
+    expect(publishState.mock.calls.at(-1)![0]).toMatchObject({ power: 55, unit_online: true });
   });
 });

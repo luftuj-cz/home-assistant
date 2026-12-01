@@ -396,6 +396,8 @@ export class MqttService extends EventEmitter {
     boost_name?: string;
     /** Stable season key. Published as an attribute so automations can match it. */
     active_season?: string;
+    /** False while the unit does not answer: the unit's sensors are then unavailable in Home Assistant. */
+    unit_online?: boolean;
   }): Promise<void> {
     if (!this.client) {
       this.logger.warn("MQTT: Cannot publish state - client not initialized");
@@ -1129,6 +1131,17 @@ export class MqttService extends EventEmitter {
       },
     ];
 
+    // The unit's own values are unavailable while the unit does not answer, on top of the add-on's availability.
+    // A retained state from an older version has no `unit_online` and counts as online.
+    const unitAvailability = [
+      ...availability,
+      {
+        topic: `${unitBaseTopic}/state`,
+        value_template:
+          "{{ 'offline' if value_json.unit_online is defined and not value_json.unit_online else 'online' }}",
+      },
+    ];
+
     const lang = this.settingsRepo.getLanguage();
     const strings: LocalizedStrings = getDiscoveryStrings(lang);
 
@@ -1159,7 +1172,7 @@ export class MqttService extends EventEmitter {
         label,
         `{{ value_json.${variable.name} }}`,
         device,
-        availability,
+        unitAvailability,
         icon,
         unitOfMeasure,
         deviceClass,
@@ -1203,6 +1216,11 @@ export class MqttService extends EventEmitter {
       device,
       availability,
       "mdi:fan",
+      undefined,
+      undefined,
+      true,
+      // For automations: whether the unit answers while the mode is shown.
+      '{{ {"unit_online": value_json.unit_online | default(true)} | tojson }}',
     );
     entityCount++;
 
@@ -1302,6 +1320,8 @@ export class MqttService extends EventEmitter {
       value_template: template,
       device,
       availability,
+      // Every entry must say online, the add-on's and (for the unit's values) the unit's.
+      ...(availability.length > 1 ? { availability_mode: "all" } : {}),
       ...(icon ? { icon } : {}),
       ...(unit_of_measure ? { unit_of_measurement: unit_of_measure } : {}),
       ...(device_class ? { device_class } : {}),

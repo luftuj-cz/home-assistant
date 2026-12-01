@@ -7,8 +7,9 @@ import type { TimelineScheduler } from "./timelineScheduler.js";
 
 const POLLING_INTERVAL_MS = 10_000; // 10 seconds
 /**
- * A read older than this is not published with a new mode: during a unit outage the last values may be hours old,
- * and the state would present them as current. The same limit automatic control uses for the cached read.
+ * Without a read this recent the unit counts as offline: the state goes out without unit values and with
+ * `unit_online: false`, rather than presenting values that may be hours old as current. A single failed poll stays
+ * well within it, so a Modbus hiccup does not flap Home Assistant. The same limit automatic control uses.
  */
 const CACHED_READ_MAX_AGE_MS = 60_000;
 
@@ -119,12 +120,19 @@ export class HruMonitor {
         }
       }
 
+      const readTarget = readTargetKey(this.hruService.getResolvedConfiguration());
+      let result: HruReadResult;
       try {
-        const readTarget = readTargetKey(this.hruService.getResolvedConfiguration());
-        const result = await this.hruService.readValues().catch((err: unknown) => {
-          if (!this.readTargetChanged(readTarget)) this.hruService.setReadFailure(err);
-          throw err;
-        });
+        result = await this.hruService.readValues();
+      } catch (err) {
+        if (this.readTargetChanged(readTarget)) return;
+        this.hruService.setReadFailure(err);
+        this.logger.error({ err }, "HRU Monitor: Failed to read from HRU");
+        // The unit has not answered for a while: the mode still goes out, marked as without the unit.
+        if (!this.hasRecentRead()) await this.publishOfflineState();
+        return;
+      }
+      try {
         if (this.readTargetChanged(readTarget)) {
           this.logger.info("HRU Monitor: HRU settings changed during the read, discarding it");
           return;
@@ -137,7 +145,7 @@ export class HruMonitor {
         await this.publishCurrentState(result.displayValues);
         this.logger.info("HRU Monitor: Successfully published state update to MQTT");
       } catch (err) {
-        this.logger.error({ err }, "HRU Monitor: Failed to read from HRU or publish to MQTT");
+        this.logger.error({ err }, "HRU Monitor: Failed to publish to MQTT");
       }
     } finally {
       this.hruService.setRefreshing(false);
@@ -148,31 +156,52 @@ export class HruMonitor {
     }
   }
 
-  /** The mode changed: publish it with the last read, or wait for the next read when there is no recent one. */
+  private hasRecentRead(): boolean {
+    const cached = this.hruService.getCachedRead();
+    return cached !== null && Date.now() - cached.fetchedAt <= CACHED_READ_MAX_AGE_MS;
+  }
+
+  /**
+   * The mode changed: publish it with the last read, or as offline when the unit has not answered for a while or at
+   * all. Before the first read has finished, that read publishes it.
+   */
   private async publishFromCache(): Promise<void> {
     const cached = this.hruService.getCachedRead();
-    if (!cached || Date.now() - cached.fetchedAt > CACHED_READ_MAX_AGE_MS) {
-      this.logger.debug(
-        "HRU Monitor: mode changed without a recent unit read, the next read publishes it",
-      );
-      return;
-    }
     try {
-      await this.publishCurrentState(cached.result.displayValues);
-      this.logger.debug("HRU Monitor: published the new mode from the last read");
+      if (cached && this.hasRecentRead()) {
+        await this.publishCurrentState(cached.result.displayValues);
+        this.logger.debug("HRU Monitor: published the new mode from the last read");
+      } else if (cached || this.hruService.getReadFailure()) {
+        await this.publishOfflineState();
+      } else {
+        // The first read is still on its way (add-on start, new settings) and publishes the mode itself.
+        this.logger.debug("HRU Monitor: mode changed before the first read, it publishes the mode");
+      }
     } catch (err) {
       this.logger.error({ err }, "HRU Monitor: could not publish the new mode");
     }
   }
 
+  /** The mode without unit values, for while the unit does not answer. Never throws. */
+  private async publishOfflineState(): Promise<void> {
+    try {
+      await this.publishCurrentState(null);
+      this.logger.debug("HRU Monitor: published the mode without the unit");
+    } catch (err) {
+      this.logger.error({ err }, "HRU Monitor: could not publish the mode without the unit");
+    }
+  }
+
   /**
-   * Publishes the unit values with the mode as it is when the publish goes out. Queued, so a poll that read the
-   * unit before a mode change cannot overwrite the newer mode, and no publish overtakes a later one.
+   * Publishes the unit values (or, with `null`, none and `unit_online: false`) with the mode as it is when the
+   * publish goes out. Queued, so a poll that read the unit before a mode change cannot overwrite the newer mode,
+   * and no publish overtakes a later one.
    */
-  private publishCurrentState(displayValues: HruReadResult["displayValues"]): Promise<void> {
+  private publishCurrentState(displayValues: HruReadResult["displayValues"] | null): Promise<void> {
     const task = this.publishQueue.then(() =>
       this.mqttService.publishState({
         ...displayValues,
+        unit_online: displayValues !== null,
         mode_formatted: this.timelineScheduler.getFormattedActiveMode(),
         boost_remaining: this.timelineScheduler.getBoostRemainingMinutes(),
         boost_name: this.timelineScheduler.getActiveBoostName() || "-",
