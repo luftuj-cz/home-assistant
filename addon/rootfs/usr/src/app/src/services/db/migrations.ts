@@ -416,6 +416,17 @@ export const migrations: Migration[] = [
       )`,
     ],
   },
+  {
+    id: "022_automatic_valve_defaults",
+    statements: [
+      // The position automatic control gives a valve outside its set-up rooms (an exhaust, a room without a
+      // sensor) when it takes over and when it enters the safe state. A valve without a row is left alone.
+      `CREATE TABLE IF NOT EXISTS automatic_valve_defaults (
+        entity_id TEXT PRIMARY KEY,
+        position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 90)
+      )`,
+    ],
+  },
 ];
 
 export function applyMigrations(database: DatabaseType): void {

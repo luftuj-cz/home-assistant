@@ -24,12 +24,20 @@ import {
 } from "../db/automaticSamples.js";
 import { appendRun } from "../db/automaticRuns.js";
 import { listRooms, type Room } from "../db/rooms.js";
+import { listValveDefaults, type ValveDefault } from "../db/valveDefaults.js";
+import { UnknownValveError } from "../../shared/errors/apiErrors.js";
 import { applyEngineParams, type EngineParams, readEngineParams } from "./engineParams.js";
 import { getEffectiveParameters, getMaxReadingAgeSeconds } from "./parameters.js";
 import { type PowerScale, powerScaleFor } from "./powerScale.js";
 import { type ReadingProblem, readingFrom } from "./readings.js";
 import { type RunRecord, RunRecorder } from "./runLog.js";
 import type { HassState } from "../homeAssistantClient.js";
+
+/**
+ * Why the runner writes default positions: a stretch started, automatic control entered the safe state, or the
+ * user set a default while it was active.
+ */
+export type DefaultsCause = "takeover" | "safeState" | "changed";
 
 /** Why automatic control is the active source but cannot run. */
 export type CannotRunReason = "noRooms" | "noReadings" | "noPowerMax" | "hruUnavailable";
@@ -73,6 +81,8 @@ export interface RunnerDeps {
   runs?: (at: number, record: RunRecord) => void;
   /** The set-up rooms come from here; replaceable in tests. */
   rooms?: () => Room[];
+  /** The default positions of valves outside the set-up rooms come from here; replaceable in tests. */
+  valveDefaults?: () => ValveDefault[];
 }
 
 export interface SensorStatus {
@@ -188,6 +198,12 @@ export class AutomaticRunner {
   private readonly lastKnownPositions = new Map<string, number>();
   /** Valves whose last write failed: logged once until a write succeeds, not on every tick. */
   private readonly failingValves = new Set<string>();
+  /** A pass over every default is due for this cause: set on takeover and on entering the safe state. */
+  private defaultsDue: DefaultsCause | null = null;
+  /** Single defaults still to write, a changed one or a failed write, with the cause they were due for. */
+  private readonly pendingDefaults = new Map<string, DefaultsCause>();
+  /** Defaults whose last write failed: logged once, as `failingValves`. */
+  private readonly failingDefaults = new Set<string>();
   /** Every build and run, as changes, for replaying in the simulator. */
   private readonly runLog = new RunRecorder((at, record) => {
     try {
@@ -245,6 +261,8 @@ export class AutomaticRunner {
     this.startedAt = this.now();
     this.reason = null;
     this.lastReport = null;
+    // Whatever the previous source left on the valves outside the rooms goes back to their defaults.
+    this.defaultsDue = "takeover";
     await this.build();
     this.journal("start", { rooms: this.setup?.rooms.map((room) => room.name) ?? [] });
     this.deps.logger.info("Automatic control: started");
@@ -262,6 +280,9 @@ export class AutomaticRunner {
     // Another source moves the valves now; the next stretch reads them again.
     this.lastKnownPositions.clear();
     this.failingValves.clear();
+    this.defaultsDue = null;
+    this.pendingDefaults.clear();
+    this.failingDefaults.clear();
     this.journal("stop", { source: source ?? null });
     this.deps.logger.info({ source }, "Automatic control: stopped");
   }
@@ -269,6 +290,12 @@ export class AutomaticRunner {
   /** The rooms changed: the next tick builds a fresh engine. */
   roomsChanged(): void {
     this.needsRebuild = true;
+  }
+
+  /** The user set or cleared a valve's default: a running stretch writes it on the next tick. */
+  valveDefaultChanged(entityId: string): void {
+    if (!this.isActive()) return;
+    this.pendingDefaults.set(entityId, "changed");
   }
 
   /** The parameters changed: the running engine takes them at once, keeping its timers. */
@@ -388,6 +415,9 @@ export class AutomaticRunner {
     if (reason === this.reason) return;
     this.journal("cannotRun", { reason, previous: this.reason });
     if (reason) this.deps.logger.warn({ reason }, "Automatic control cannot run");
+    // Entering the safe state puts the valves outside the rooms back, e.g. after an automation closed them. A
+    // takeover pass still due keeps its cause.
+    if (reason !== null && this.reason === null) this.defaultsDue ??= "safeState";
     else this.deps.logger.info({ previous: this.reason }, "Automatic control can run again");
     // A stretch that could not run starts again from a fresh engine.
     if (reason === null && this.reason !== null) this.needsRebuild = true;
@@ -416,6 +446,9 @@ export class AutomaticRunner {
     else if (!current) reason = "hruUnavailable";
     else if (!hasReading) reason = "noReadings";
     this.setReason(reason);
+    // Before the early return: the defaults apply in the safe state too.
+    await this.writeDefaults(setup, generation);
+    if (generation !== this.generation) return null;
     // Clearing a reason marks a rebuild (setReason): the engine did not run meanwhile, and its timers would
     // describe the house before the gap.
     if (reason) return reason;
@@ -537,6 +570,72 @@ export class AutomaticRunner {
       }
     }
     return moved;
+  }
+
+  /**
+   * Writes the default positions that are due: all of them after a takeover or on entering the safe state, single
+   * ones after a change or a failed write. Only valves outside the set-up rooms with a default, and only where Home
+   * Assistant reports another position. A failed write stays due for the next tick; a valve Home Assistant does
+   * not know is dropped.
+   */
+  private async writeDefaults(setup: EngineSetup, generation: number): Promise<void> {
+    const cause = this.defaultsDue;
+    if (cause === null && this.pendingDefaults.size === 0) return;
+    this.defaultsDue = null;
+
+    let defaults: ValveDefault[];
+    let snapshot: ValveSnapshot[];
+    try {
+      defaults = (this.deps.valveDefaults ?? listValveDefaults)();
+      snapshot = await this.deps.valves.getSnapshot();
+    } catch (error) {
+      this.deps.logger.warn({ error }, "Automatic control: cannot write the default positions now");
+      if (cause) this.defaultsDue = cause;
+      return;
+    }
+
+    const due = new Map<string, DefaultsCause>();
+    for (const { entityId } of defaults) {
+      const pending = this.pendingDefaults.get(entityId);
+      if (cause || pending) due.set(entityId, cause ?? pending!);
+    }
+    // A pending default that was cleared since has nothing to write.
+    this.pendingDefaults.clear();
+
+    const byId = new Map(snapshot.map((valve) => [valve.entity_id, valve]));
+    const written: { entityId: string; from: number | null; to: number }[] = [];
+    let writtenCause: DefaultsCause | null = null;
+    for (const { entityId, position: target } of defaults) {
+      const dueFor = due.get(entityId);
+      // The engine holds the valves of set-up rooms; their defaults wait until they leave.
+      if (!dueFor || setup.valves.has(entityId)) continue;
+      if (generation !== this.generation) return;
+      const current = position(byId.get(entityId));
+      if (current === target) continue;
+      try {
+        await this.deps.valves.setValue(entityId, target);
+        this.failingDefaults.delete(entityId);
+        written.push({ entityId, from: current, to: target });
+        writtenCause ??= dueFor;
+      } catch (error) {
+        const known = !(error instanceof UnknownValveError);
+        if (known) this.pendingDefaults.set(entityId, dueFor);
+        if (this.failingDefaults.has(entityId)) continue;
+        this.failingDefaults.add(entityId);
+        this.deps.logger.error(
+          { error, entityId, retry: known },
+          "Automatic control: could not write a valve's default position",
+        );
+      }
+    }
+
+    if (written.length > 0) {
+      this.deps.logger.info(
+        { cause: writtenCause, valves: written },
+        "Automatic control: default positions written",
+      );
+      this.journal("defaults", { cause: writtenCause, valves: written });
+    }
   }
 
   /** Writes the power the engine asked for, as `unitPower` converts it. */

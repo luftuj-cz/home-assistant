@@ -65,8 +65,6 @@
     "unit": {
       "ageSeconds": "před {{count}} s",
       "ageMinutes": "před {{count}} min",
-      "disconnected": "odpojeno",
-      "notResponding": "Jednotka neodpovídá",
       "updated": "Aktualizováno {{age}}"
     },
     "version": {
@@ -104,6 +102,7 @@
       },
       "dashboard": "Přehled",
       "valves": "Klapky",
+      "automatic": "Automatika",
       "timeline": "Časová osa",
       "settings": "Nastavení",
       "debug": "Ladění",
@@ -595,33 +594,30 @@
     },
     "help": {
       "title": "Nápověda",
-      "website": {
-        "title": "Web LUFTaTOR",
-        "description": "Najdete zde instalační návody, dokumentaci a aktuální informace o systému LUFTaTOR.",
-        "link": "Otevřít luftator.eu"
+      "description": "Dokumentace, data pro podporu a kontakt",
+      "docs": {
+        "title": "Dokumentace",
+        "description": "Instalační návody, popis funkcí a novinky o systému LUFTaTOR.",
+        "link": "luftator.eu"
       },
-      "commonMistakes": {
-        "title": "Časté chyby",
-        "mqttCredentials": "Pokud se vám nedaří nastavit MQTT, ověřte, že máte v Mosquitto brokeru nastavené uživatelské jméno a heslo.",
-        "modbusConnection": {
-          "prefix": "Pokud se vám nedaří připojit rekuperační jednotku přes Modbus, před kontaktováním podpory nejdříve nahlédněte do dokumentace:",
-          "link": "Rekuperační jednotky"
-        }
-      },
-      "contact": {
-        "prefix": "Pokud v dokumentaci nenajdete odpověď na svou otázku, kontaktujte nás na:",
-        "title": "Kontakt"
+      "hruDocs": {
+        "title": "Rekuperační jednotky",
+        "description": "Jak připojit jednotku přes Modbus a co nastavit na její straně.",
+        "link": "Otevřít návod"
       },
       "bugReport": {
-        "title": "Data pro hlášení chyby",
-        "description": "Stáhněte jeden ZIP soubor s logy a diagnostikou. Přiložte ho, když nás kontaktujete, abychom vám mohli rychleji pomoci. Hesla a tokeny jsou automaticky odstraněny.",
-        "download": "Stáhnout data pro hlášení chyby",
+        "title": "Data pro podporu",
+        "description": "Jeden ZIP s logy a diagnostikou. Hesla a tokeny se z něj odstraní.",
+        "download": "Stáhnout ZIP",
         "successTitle": "Data připravena",
         "successMessage": "Soubor s daty pro hlášení chyby byl stažen. Přiložte ho ke zprávě pro podporu.",
         "errorTitle": "Stažení selhalo",
         "errorMessage": "Data pro hlášení chyby se nepodařilo vytvořit. Zkuste to prosím znovu."
       },
-      "description": "Dokumentace, časté chyby, data pro podporu"
+      "contact": {
+        "title": "Napište nám",
+        "description": "Nenašli jste odpověď? Přiložte k e-mailu data pro podporu."
+      }
     },
     "developer": {
       "title": "Vývojářské nastavení",
@@ -957,7 +953,8 @@
       "boost": "Manuální režim: {{name}}",
       "schedule": "Plán: {{name}}",
       "custom": "{{timeline}}: {{name}}",
-      "fallback": "Bezpečný režim"
+      "fallback": "Bezpečný režim",
+      "automatic": "Automatika"
     },
     "haStatusTitle": "Home Assistant",
     "haStatusDescription": "Připojení k WebSocketu Home Assistanta",
@@ -1069,7 +1066,8 @@
         "manual": "Manuální",
         "boost": "Manuální režim",
         "custom": "Vlastní plán",
-        "fallback": "Bezpečný režim"
+        "fallback": "Bezpečný režim",
+        "automatic": "Automatika"
       }
     },
     "unitPanel": {
@@ -1135,11 +1133,13 @@
       "emptyPlan": "prázdný – přidejte události na Časové ose",
       "running": "běží",
       "addEvents": "Přidejte události na Časové ose"
-    }
+    },
+    "automaticOpen": "Otevřít Automatiku"
   },
   "valves": {
     "title": "Zóny LUFTaTORu",
     "description": "Ovládejte servopohony ventilů LUFTaTORu v jednotlivých místnostech.",
+    "refresh": "Obnovit",
     "refreshAria": "Obnovit klapky",
     "status": {
       "open": "OTEVŘENO",
@@ -1181,6 +1181,7 @@
       "mixedValues": "Různé",
       "bulkAria": "Nastavit vše – {{name}}",
       "someOffline": "Některé klapky jsou v Home Assistantu nedostupné.",
+      "someLocked": "Klapky, které řídí Automatika, se nezmění.",
       "legend": "Klapky",
       "done": "Hotovo",
       "name": "Název skupiny",
@@ -1198,7 +1199,10 @@
     "scale": {
       "open": "Otev.",
       "closed": "Zavř."
-    }
+    },
+    "lockedByAutomatic": "Řídí Automatika · {{room}}",
+    "automaticTitle": "Část klapek řídí Automatika",
+    "automaticNote": "Klapky místností automatiky teď nastavuje algoritmus podle CO₂. Ručně je změníte spuštěním ručního režimu."
   },
   "apiErrors": {
     "DUPLICATE_EVENT_TIME": "Událost pro tento čas v daný den již existuje",
@@ -1234,7 +1238,13 @@
     "CUSTOM_TIMELINE_LAST_EVENT": "Běžící plán musí mít aspoň jednu zapnutou událost",
     "OVERRIDE_END_BEFORE_START": "Konec musí být po začátku",
     "MODE_VALUES_IN_USE_BY_CUSTOM_TIMELINE": "Mód používají vlastní plány, jeho hodnoty proto musí zůstat",
-    "MODE_NOT_CONFIGURED_FOR_CUSTOM_TIMELINES": "Vlastní plány používají módy, které v tom období nemají hodnoty"
+    "MODE_NOT_CONFIGURED_FOR_CUSTOM_TIMELINES": "Vlastní plány používají módy, které v tom období nemají hodnoty",
+    "ROOM_NAME_TAKEN": "Místnost s tímto názvem už existuje",
+    "ROOM_VALVE_TAKEN": "Klapka už patří jiné místnosti",
+    "ROOM_SENSOR_TAKEN": "Čidlo už patří jiné místnosti",
+    "ROOM_NOT_FOUND": "Místnost nebyla nalezena",
+    "VALVE_LOCKED": "Klapku teď řídí automatika. Zastavíte ji ručním režimem.",
+    "HA_OFFLINE": "Home Assistant není připojený"
   },
   "errors": {
     "i18n": {
@@ -1268,7 +1278,7 @@
       "label": "Vítejte",
       "description": "Začínáme",
       "title": "Pojďme nastavit váš systém",
-      "text": "Nakonfigurujeme připojení k rekuperační jednotce (Modbus) a Home Assistantu (MQTT).",
+      "text": "Nakonfigurujeme připojení k\u00a0rekuperační jednotce (Modbus) a\u00a0Home Assistantu (MQTT).",
       "button": "Spustit nastavení",
       "importButton": "Importovat zálohu",
       "importText": "Přeskočte nastavení obnovením předchozí zálohy.",
@@ -1288,6 +1298,21 @@
         "f": "Fahrenheit (°F)"
       },
       "title": "Jazyk a vzhled"
+    },
+    "control": {
+      "label": "Řízení",
+      "description": "Způsob ovládání",
+      "title": "Jak má LUFTaTOR řídit větrání?",
+      "groupLabel": "Způsob řízení",
+      "schedule": {
+        "title": "Týdenní plánování",
+        "text": "Nastavíte si režimy větrání a\u00a0rozvrhnete je do týdne, třeba silnější větrání ráno a\u00a0večer a\u00a0útlum přes noc. LUFTaTOR pak podle plánu přepíná výkon rekuperační jednotky i\u00a0klapky v\u00a0místnostech. Plán můžete kdykoli upravit na Časové ose."
+      },
+      "automatic": {
+        "title": "Automatické ovládání",
+        "text": "LUFTaTOR sleduje čidla CO₂ v\u00a0místnostech a\u00a0větrá tam, kde je vzduch vydýchaný. Nejdřív přesměruje vzduch otevřením klapek, a\u00a0když to nestačí, zvýší výkon jednotky. V\u00a0každé řízené místnosti je potřeba čidlo CO₂."
+      },
+      "beta": "BETA"
     },
     "modbus": {
       "label": "Modbus",
@@ -1361,6 +1386,7 @@
     },
     "errors": {
       "prefSaveFailed": "Nepodařilo se uložit předvolby",
+      "controlSaveFailed": "Nepodařilo se uložit způsob řízení",
       "mqttSaveFailed": "Nepodařilo se uložit nastavení MQTT",
       "finishFailed": "Nepodařilo se dokončit nastavení. Zkuste to prosím znovu."
     },
@@ -1368,5 +1394,241 @@
     "next": "Další",
     "stepDone": "hotovo",
     "optional": "Volitelné"
+  },
+  "automatic": {
+    "title": "Automatika",
+    "description": "Automatické řízení podle CO₂ (LUFTaTOR Algo CO2): místnosti, parametry a co algoritmus dělá. Jakmile je nastavená aspoň jedna místnost, běží tam, kde plán nemá žádný režim, a v čase s režimem Automatika.",
+    "actions": {
+      "save": "Uložit"
+    },
+    "eventHint": "Řídí podle CO₂ v místnostech",
+    "emptySeason": "Aktivní období {{season}} nemá žádné události, proto běží Automatika.",
+    "emptySchedule": "Plán nemá žádné události, proto běží Automatika.",
+    "status": {
+      "legend": "Stav",
+      "title": "Co automatika dělá",
+      "inactive": "Neběží",
+      "cannotRun": "Nemůže běžet",
+      "starting": "Rozbíhá se",
+      "running": "Běží",
+      "inactiveBecause": "Teď neběží, platí: {{source}}.",
+      "safeState": "Platí bezpečný stav: jednotka na minimu, klapky s výchozí polohou nastavené do ní, ostatní beze změny.",
+      "loadFailed": "Stav automatiky se nepodařilo načíst.",
+      "branch": "Rozhodnutí",
+      "power": "Výkon (0–10)",
+      "powerUnit": "{{before}} → {{after}} / {{max}} v jednotkách jednotky",
+      "fluctuation": "Pohyb osob",
+      "on": "zapnuto",
+      "off": "vypnuto",
+      "engineTime": "Čas algoritmu",
+      "room": "Místnost",
+      "co2": "CO₂ (ppm)",
+      "filtered": "Vyhlazené",
+      "condition": "Stav",
+      "valves": "Klapky",
+      "sensors": "Čidla",
+      "cooldown": "čeká, než znovu zasáhne",
+      "age": "změna před {{age}}"
+    },
+    "problems": {
+      "missing": "Home Assistant entitu nezná",
+      "unavailable": "nedostupné",
+      "notNumber": "není číslo",
+      "wrongUnit": "jiná jednotka než ppm",
+      "stale": "hodnota se dlouho nezměnila"
+    },
+    "conditions": {
+      "belowTh1": "pod TH1",
+      "aboveTh1": "nad TH1",
+      "aboveTh2": "nad TH2",
+      "noReading": "bez hodnoty"
+    },
+    "reasons": {
+      "noRooms": "Žádná místnost není nastavená",
+      "noReadings": "Žádné čidlo nemá platnou hodnotu",
+      "noPowerMax": "Jednotka nemá známý maximální výkon",
+      "hruUnavailable": "Jednotka neodpovídá"
+    },
+    "branches": {
+      "th2": "místnost nad TH2: větrá ji a přidává výkon",
+      "th1": "místnost nad TH1: přesměrovává vzduch klapkami",
+      "fluctuation": "pohyb osob po domě: výkon Pmove",
+      "allBelow": "všude dobře: klapky otevřené, výkon klesá",
+      "none": "čeká, než se stav potvrdí"
+    },
+    "rooms": {
+      "legend": "Místnosti",
+      "title": "Místnosti automatiky",
+      "description": "Místnost potřebuje aspoň jedno čidlo CO₂ a aspoň jednu přívodní klapku. Nenastavené místnosti a klapky mimo místnosti automatika neřídí, výchozí polohu jim můžete nastavit níže.",
+      "add": "Přidat místnost",
+      "loadFailed": "Místnosti se nepodařilo načíst.",
+      "empty": "Zatím žádné místnosti",
+      "emptyDescription": "Přidejte místnost, přiřaďte jí čidlo CO₂ a přívodní klapky.",
+      "counts": "Čidla: {{sensors}} · Klapky: {{valves}}",
+      "setUp": "Nastavená",
+      "notSetUp": "Nenastavená",
+      "edit": "Upravit místnost {{name}}",
+      "delete": "Smazat místnost {{name}}",
+      "deleteTitle": "Smazat místnost?",
+      "deleteConfirm": "Smazat",
+      "deleteText": "Místnost {{name}} se smaže. Klapky i čidla zůstanou, jen je automatika přestane řídit.",
+      "saved": "Místnost je uložená.",
+      "saveFailed": "Místnost se nepodařilo uložit",
+      "deleteFailed": "Místnost se nepodařilo smazat",
+      "newTitle": "Nová místnost",
+      "editTitle": "Upravit místnost",
+      "dialogDescription": "Vyberte čidla CO₂ v místnosti a klapky, které do ní přivádějí vzduch.",
+      "name": "Název",
+      "sensors": "Čidla CO₂",
+      "sensorsHint": "Jakékoli čidlo z Home Assistantu. Vyberte entitu a pak hodnotu, ve které je CO₂: stav entity, nebo jeden z jejích atributů. Má-li místnost víc čidel, platí nejvyšší hodnota.",
+      "sensorEntity": "Čidlo",
+      "pickSensor": "Vyberte čidlo",
+      "noCandidates": "Žádné číselné čidlo",
+      "sensorValue": "Hodnota s CO₂",
+      "pickValue": "Vyberte hodnotu",
+      "stateValue": "stav",
+      "noValue": "bez hodnoty",
+      "addSensor": "Přidat",
+      "removeSensor": "Odebrat čidlo",
+      "candidatesFailed": "Čidla z Home Assistantu se nepodařilo načíst.",
+      "co2Sensors": "Čidla CO₂",
+      "otherSensors": "Ostatní čidla",
+      "valves": "Přívodní klapky",
+      "valvesHint": "Jen klapky, které do místnosti přivádějí vzduch. Odtahy automatika zatím neřídí.",
+      "pickValves": "Vyberte klapky",
+      "addGroup": "Přidat klapky ze skupiny",
+      "pickGroup": "Vyberte skupinu"
+    },
+    "valveDefaults": {
+      "legend": "Klapky mimo místnosti",
+      "title": "Výchozí polohy klapek",
+      "description": "Odtahy a klapky mimo nastavené místnosti automatika neřídí. Když jim nastavíte výchozí polohu, automatika je do ní nastaví při převzetí řízení (start, konec manuálního režimu nebo vlastního plánu) a při přechodu do bezpečného režimu. Mezitím je můžete ovládat ručně.",
+      "loadFailed": "Klapky se nepodařilo načíst.",
+      "empty": "Žádné klapky mimo místnosti",
+      "emptyDescription": "Všechny klapky patří do nastavených místností.",
+      "keep": "Neměnit",
+      "position": "{{position}}°",
+      "edit": "Upravit výchozí polohu klapky {{name}}",
+      "dialogTitle": "Výchozí poloha klapky",
+      "dialogDescription": "Poloha, do které automatika klapku nastaví při převzetí řízení a v bezpečném režimu. Mezitím s klapkou nehýbe.",
+      "options": {
+        "keep": "Neměnit",
+        "keepDescription": "Automatika s klapkou nehýbe.",
+        "open": "Otevřená (0°)",
+        "openDescription": "Například odtahy, které mají být při automatice otevřené.",
+        "custom": "Vlastní poloha",
+        "customDescription": "Například nepoužívaná místnost přivřená na 75°."
+      },
+      "positionLabel": "Poloha",
+      "saved": "Výchozí poloha je uložená.",
+      "saveFailed": "Výchozí polohu se nepodařilo uložit"
+    },
+    "parameters": {
+      "legend": "Parametry",
+      "title": "Parametry algoritmu",
+      "description": "Uložené hodnoty platí hned, bez restartu. Výkon je na stupnici 0–10, kde 10 je maximum jednotky.",
+      "loadFailed": "Parametry se nepodařilo načíst.",
+      "saved": "Parametry jsou uložené.",
+      "saveFailed": "Parametry se nepodařilo uložit",
+      "reset": "Obnovit výchozí",
+      "default": "Výchozí {{value}}",
+      "inUnit": "teď {{value}} {{unit}}",
+      "problems": "Algoritmus má k hodnotám výhrady",
+      "fluctuationHelp": "Když se lidé pohybují po domě a CO₂ mírně stoupá ve více místnostech, drží výkon na Pmove.",
+      "groups": {
+        "thresholds": "Hranice CO₂",
+        "power": "Výkon jednotky",
+        "times": "Časy",
+        "valves": "Klapky",
+        "day": "Den a noc, čidla"
+      },
+      "fields": {
+        "th1": "TH1",
+        "th2": "TH2",
+        "th1Hysteresis": "Hystereze TH1",
+        "th2Hysteresis": "Hystereze TH2",
+        "fluctuationOffset": "Pohyb osob pod TH1",
+        "co2FallingMargin": "Pokles, který se počítá",
+        "hruMinPower": "Pmin",
+        "hruMaxPowerDay": "Pmax ve dne",
+        "hruMaxPowerNight": "Pmax v noci",
+        "hruMovePower": "Pmove",
+        "hruPowerStep": "Krok výkonu",
+        "thresholdTimeLimit": "Tzone (nad hranicí)",
+        "belowTimeLimit": "Topen (pod hranicí)",
+        "hruPowerStepDownInterval": "Krok dolů každých",
+        "powerReviewInterval": "Kontrola výkonu každých",
+        "missingReadingHold": "Tichá místnost se počítá",
+        "powerReviewStepLimit": "Kroky nahoru za sebou",
+        "co2FilterAlpha": "Vyhlazení (alfa)",
+        "partialCloseValue": "Přivřená klapka",
+        "fullyOpenValue": "Otevřená klapka",
+        "dayStart": "Den od",
+        "dayEnd": "Den do",
+        "fluctuationEnabled": "Pohyb osob po domě",
+        "maxReadingAge": "Čidlo beze změny nejdéle"
+      },
+      "maxReadingAgeHelp": "Hodnota, která se tak dlouho nezměnila, se bere jako zamrzlé čidlo."
+    },
+    "history": {
+      "legend": "Průběh",
+      "title": "CO₂ a výkon",
+      "description": "Jeden vzorek za minutu, jen když Automatika běží. Mezera v čáře je čas, kdy neřídila (boost, režim z plánu, bezpečný stav).",
+      "actual": "Skutečné",
+      "filtered": "Vyhlazené",
+      "seriesAria": "Zobrazené CO₂",
+      "windowAria": "Časové okno grafu",
+      "windows": {
+        "0_5": "30 min",
+        "2": "2 h",
+        "24": "24 h",
+        "168": "7 dní"
+      },
+      "power": "Výkon (0–10)",
+      "co2Aria": "Průběh CO₂ v místnostech a prahy TH1 a TH2",
+      "powerAria": "Výkon jednotky na stupnici 0–10",
+      "empty": "Zatím žádná data",
+      "emptyDescription": "Vzorek se ukládá jednou za minutu, když Automatika běží.",
+      "loadFailed": "Průběh se nepodařilo načíst."
+    },
+    "journal": {
+      "legend": "Deník",
+      "title": "Rozhodnutí automatiky",
+      "description": "Jen změny, za posledních 7 dní. Stažený soubor obsahuje i minutové vzorky z grafu a záznam každého běhu, který jde přehrát v simulátoru Algo CO2; všechno je i v balíčku pro nahlášení chyby.",
+      "download": "Stáhnout",
+      "downloadFailed": "Deník se nepodařilo stáhnout.",
+      "loadFailed": "Deník se nepodařilo načíst.",
+      "empty": "Zatím žádné záznamy",
+      "branch": "{{to}}",
+      "power": "{{before}} → {{after}}{{unit}}{{lane}}",
+      "lanes": {
+        "fast": "rychlá kontrola",
+        "slow": "pomalá kontrola"
+      },
+      "canRun": "zase může běžet",
+      "stop": "převzal zdroj {{source}}",
+      "rooms": {
+        "created": "přidána místnost {{name}}",
+        "updated": "upravena místnost {{name}}",
+        "deleted": "smazána místnost",
+        "groupAdded": "do místnosti {{name}} přidána skupina"
+      },
+      "defaultsCauses": {
+        "takeover": "převzetí řízení",
+        "safeState": "bezpečný režim",
+        "changed": "změna nastavení"
+      },
+      "kinds": {
+        "start": "Start",
+        "stop": "Konec",
+        "cannotRun": "Nemůže běžet",
+        "branch": "Rozhodnutí",
+        "valves": "Klapky",
+        "defaults": "Výchozí polohy",
+        "power": "Výkon",
+        "parameters": "Parametry změněny",
+        "rooms": "Místnosti"
+      }
+    }
   }
 }

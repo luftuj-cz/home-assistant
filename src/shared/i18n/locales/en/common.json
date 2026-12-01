@@ -1390,7 +1390,7 @@
       "starting": "Starting",
       "running": "Running",
       "inactiveBecause": "Not running now; in effect: {{source}}.",
-      "safeState": "The safe state applies: the unit at its minimum, valves unchanged.",
+      "safeState": "The safe state applies: the unit at its minimum, valves with a default position set to it, the others unchanged.",
       "loadFailed": "Could not load the status of automatic control.",
       "branch": "Decision",
       "power": "Power (0–10)",
@@ -1437,7 +1437,7 @@
     "rooms": {
       "legend": "Rooms",
       "title": "Rooms of automatic control",
-      "description": "A room needs at least one CO₂ sensor and at least one supply valve. Rooms not set up and valves outside rooms are left alone.",
+      "description": "A room needs at least one CO₂ sensor and at least one supply valve. Automatic control does not control rooms not set up or valves outside rooms; you can give those a default position below.",
       "add": "Add room",
       "loadFailed": "Could not load the rooms.",
       "empty": "No rooms yet",
@@ -1476,6 +1476,30 @@
       "pickValves": "Pick valves",
       "addGroup": "Add valves from a group",
       "pickGroup": "Pick a group"
+    },
+    "valveDefaults": {
+      "legend": "Valves outside rooms",
+      "title": "Default valve positions",
+      "description": "Automatic control does not control exhausts or valves outside the set-up rooms. Give one a default position and automatic control sets it when it takes over (start, end of a boost or of a custom timeline) and when it enters the safe state. In between you can move it by hand.",
+      "loadFailed": "Could not load the valves.",
+      "empty": "No valves outside rooms",
+      "emptyDescription": "Every valve belongs to a set-up room.",
+      "keep": "Leave alone",
+      "position": "{{position}}°",
+      "edit": "Edit the default position of {{name}}",
+      "dialogTitle": "Default valve position",
+      "dialogDescription": "The position automatic control sets when it takes over and in the safe state. In between it does not move the valve.",
+      "options": {
+        "keep": "Leave alone",
+        "keepDescription": "Automatic control does not move the valve.",
+        "open": "Open (0°)",
+        "openDescription": "For example exhausts that should be open under automatic control.",
+        "custom": "Custom position",
+        "customDescription": "For example a room not used yet, closed to 75°."
+      },
+      "positionLabel": "Position",
+      "saved": "Default position saved.",
+      "saveFailed": "Could not save the default position"
     },
     "parameters": {
       "legend": "Parameters",
@@ -1567,12 +1591,18 @@
         "deleted": "a room deleted",
         "groupAdded": "group added to room {{name}}"
       },
+      "defaultsCauses": {
+        "takeover": "takeover",
+        "safeState": "safe state",
+        "changed": "setting changed"
+      },
       "kinds": {
         "start": "Start",
         "stop": "End",
         "cannotRun": "Cannot run",
         "branch": "Decision",
         "valves": "Valves",
+        "defaults": "Default positions",
         "power": "Power",
         "parameters": "Parameters changed",
         "rooms": "Rooms"

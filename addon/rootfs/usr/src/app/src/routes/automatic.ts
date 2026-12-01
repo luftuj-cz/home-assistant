@@ -11,6 +11,10 @@ import {
   roomIdParamsSchema,
   type RoomInputBody,
   roomInputSchema,
+  type ValveDefaultInputBody,
+  valveDefaultInputSchema,
+  type ValveDefaultParams,
+  valveDefaultParamsSchema,
 } from "../schemas/automatic.js";
 import {
   addGroupToRoom,
@@ -21,6 +25,11 @@ import {
   RoomConflictError,
   updateRoom,
 } from "../services/db/rooms.js";
+import {
+  clearValveDefault,
+  listValveDefaults,
+  setValveDefault,
+} from "../services/db/valveDefaults.js";
 import { sensorCandidates } from "../services/automatic/candidates.js";
 import { engineDefaults, parameterProblems } from "../services/automatic/engineParams.js";
 import {
@@ -48,6 +57,8 @@ export interface AutomaticRouterDeps {
   logger: Logger;
   /** Called after every room write, so the sensor store and the runner can rebuild. */
   onRoomsChanged?: () => void;
+  /** Called after a valve's default position is set or cleared, so a running stretch writes it. */
+  onValveDefaultChanged?: (entityId: string) => void;
   /** Called after the parameters change, so the running engine takes them. */
   onParametersChanged?: () => void;
   /** The current unit's power conversion, for unit equivalents; null when there is none. */
@@ -172,6 +183,57 @@ export function createAutomaticRouter(deps: AutomaticRouterDeps) {
         response.json(room);
       } catch (error) {
         handleRoomError(error, next);
+      }
+    },
+  );
+
+  function valveDefaultChanged(entityId: string): void {
+    try {
+      deps.onValveDefaultChanged?.(entityId);
+    } catch (error) {
+      logger.error({ error }, "Automatic control: reacting to a valve default change failed");
+    }
+  }
+
+  router.get("/valve-defaults", (_request: Request, response: Response, next: NextFunction) => {
+    try {
+      response.json(listValveDefaults());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put(
+    "/valve-defaults/:entityId",
+    validateParams(valveDefaultParamsSchema),
+    validateRequest(valveDefaultInputSchema),
+    (request: Request, response: Response, next: NextFunction) => {
+      const { entityId } = request.params as ValveDefaultParams;
+      const { position } = request.body as ValveDefaultInputBody;
+      try {
+        const stored = setValveDefault(entityId, position);
+        logger.info({ entityId, position }, "Automatic control: valve default set");
+        valveDefaultChanged(entityId);
+        response.json(stored);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    "/valve-defaults/:entityId",
+    validateParams(valveDefaultParamsSchema),
+    (request: Request, response: Response, next: NextFunction) => {
+      const { entityId } = request.params as ValveDefaultParams;
+      try {
+        if (clearValveDefault(entityId)) {
+          logger.info({ entityId }, "Automatic control: valve default cleared");
+          valveDefaultChanged(entityId);
+        }
+        response.status(204).end();
+      } catch (error) {
+        next(error);
       }
     },
   );

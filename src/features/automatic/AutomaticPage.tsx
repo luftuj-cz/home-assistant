@@ -5,6 +5,7 @@ import { JournalCard } from "@luftuj/features/automatic/components/JournalCard";
 import { ParametersCard } from "@luftuj/features/automatic/components/ParametersCard";
 import { RoomsCard } from "@luftuj/features/automatic/components/RoomsCard";
 import { StatusCard } from "@luftuj/features/automatic/components/StatusCard";
+import { ValveDefaultsCard } from "@luftuj/features/automatic/components/ValveDefaultsCard";
 import { PageHeader } from "@luftuj/shared/ui/page-header";
 
 /**
@@ -19,6 +20,7 @@ export function AutomaticPage() {
       <StatusCard />
       <HistoryCard />
       <RoomsCard />
+      <ValveDefaultsCard />
       <ParametersCard />
       <JournalCard />
     </div>

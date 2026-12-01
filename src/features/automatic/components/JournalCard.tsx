@@ -31,6 +31,13 @@ function time(at: string, language: string): string {
   return sameDay ? clock : `${date.toLocaleDateString(language)} ${clock}`;
 }
 
+function valveMoves(raw: unknown): string {
+  const valves = (raw as { entityId: string; from: number | null; to: number }[] | undefined) ?? [];
+  return valves
+    .map((valve) => `${valve.entityId}: ${valve.from ?? "?"}° → ${valve.to}°`)
+    .join(", ");
+}
+
 function summary(entry: JournalEntry, t: TFunction): string {
   const data = entry.data ?? {};
   switch (entry.kind) {
@@ -38,12 +45,10 @@ function summary(entry: JournalEntry, t: TFunction): string {
       return t("automatic.journal.branch", {
         to: t(`automatic.branches.${String(data.to)}`),
       });
-    case "valves": {
-      const valves = (data.valves as { entityId: string; from: number | null; to: number }[]) ?? [];
-      return valves
-        .map((valve) => `${valve.entityId}: ${valve.from ?? "?"}° → ${valve.to}°`)
-        .join(", ");
-    }
+    case "valves":
+      return valveMoves(data.valves);
+    case "defaults":
+      return `${t(`automatic.journal.defaultsCauses.${String(data.cause)}`)}: ${valveMoves(data.valves)}`;
     case "power": {
       const unit = data.unit as { from: number; to: number } | null;
       const review = data.review as { lane: string } | null;

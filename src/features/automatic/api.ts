@@ -143,7 +143,16 @@ export interface ParametersPayload {
 export interface JournalEntry {
   id: number;
   at: string;
-  kind: "start" | "stop" | "cannotRun" | "branch" | "valves" | "power" | "parameters" | "rooms";
+  kind:
+    | "start"
+    | "stop"
+    | "cannotRun"
+    | "branch"
+    | "valves"
+    | "defaults"
+    | "power"
+    | "parameters"
+    | "rooms";
   data: Record<string, unknown> | null;
 }
 
@@ -154,6 +163,29 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) throw await parseApiError(res);
   return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+/** The position automatic control gives a valve outside its set-up rooms, in degrees (0 open, 90 closed). */
+export interface ValveDefault {
+  entityId: string;
+  position: number;
+}
+
+export function fetchValveDefaults(): Promise<ValveDefault[]> {
+  return json("/api/automatic/valve-defaults");
+}
+
+export function setValveDefault(entityId: string, position: number): Promise<ValveDefault> {
+  return json(`/api/automatic/valve-defaults/${encodeURIComponent(entityId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ position }),
+  });
+}
+
+export function clearValveDefault(entityId: string): Promise<void> {
+  return json(`/api/automatic/valve-defaults/${encodeURIComponent(entityId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function fetchRooms(): Promise<Room[]> {

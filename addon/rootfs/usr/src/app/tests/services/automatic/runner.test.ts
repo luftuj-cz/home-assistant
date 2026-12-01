@@ -430,3 +430,206 @@ describe("AutomaticRunner", () => {
     expect(runner.status().rooms[0]!.sensors[0]).toMatchObject({ problem: "stale" });
   });
 });
+
+/** Default positions of the valves outside the set-up rooms: exhausts, rooms without a sensor. */
+describe("AutomaticRunner default positions", () => {
+  let cleanup: () => void;
+  let runnerModule: RunnerModule;
+
+  beforeEach(async () => {
+    const temp = await setupTempDatabase();
+    cleanup = temp.cleanup;
+    runnerModule = await import("../../../src/services/automatic/runner.js");
+  });
+
+  afterEach(() => cleanup());
+
+  const exhaust = "number.luftator_kuchyne_odtah";
+  const upstairs = "number.luftator_pokoj_2np";
+  const rooms = [
+    room(1, "Obývák", ["number.luftator_obyvak"], ["sensor.obyvak_co2"]),
+    // Not used yet: no sensor, so not set up and its valve is outside the rooms.
+    room(2, "Pokoj 2.NP", [upstairs], []),
+  ];
+
+  /** A house left by the plan mode "Noc": everything at 75°, air fine in the set-up room. */
+  function setUp(defaults: { entityId: string; position: number }[]) {
+    const h = house({ rooms });
+    h.positions.set(exhaust, 75);
+    h.positions.set(upstairs, 0);
+    h.positions.set("number.luftator_obyvak", 75);
+    h.co2.set("sensor.obyvak_co2", 600);
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const runner = new runnerModule.AutomaticRunner({
+      ...h.deps,
+      logger: logger as never,
+      valveDefaults: () => defaults,
+    });
+    function writesTo(entityId: string) {
+      return h.valves.setValue.mock.calls
+        .filter(([id]) => id === entityId)
+        .map(([, value]) => value);
+    }
+    return { h, runner, logger, writesTo };
+  }
+
+  it("writes the defaults that differ when it takes over, and only once", async () => {
+    const { h, runner, writesTo } = setUp([
+      { entityId: exhaust, position: 0 },
+      { entityId: upstairs, position: 75 },
+      { entityId: "number.luftator_chodba", position: 30 },
+    ]);
+    await runner.tick();
+    expect(writesTo(exhaust)).toEqual([0]);
+    expect(writesTo(upstairs)).toEqual([75]);
+    // Already in position: not written.
+    expect(writesTo("number.luftator_chodba")).toEqual([]);
+
+    await runner.tick();
+    expect(h.valves.setValue).toHaveBeenCalledTimes(2);
+    expect(h.journal).toHaveBeenCalledWith(
+      "defaults",
+      {
+        cause: "takeover",
+        valves: [
+          { entityId: exhaust, from: 75, to: 0 },
+          { entityId: upstairs, from: 0, to: 75 },
+        ],
+      },
+      expect.any(Date),
+    );
+  });
+
+  it("leaves a valve without a default alone, and ignores the default of a set-up room's valve", async () => {
+    const { runner, writesTo } = setUp([{ entityId: "number.luftator_obyvak", position: 30 }]);
+    await runner.tick();
+    expect(writesTo(exhaust)).toEqual([]);
+    expect(writesTo("number.luftator_obyvak")).not.toContain(30);
+  });
+
+  it("writes them at the start even when it cannot run", async () => {
+    const { h, runner, writesTo } = setUp([{ entityId: exhaust, position: 0 }]);
+    h.co2.set("sensor.obyvak_co2", null);
+    expect(await runner.tick()).toBe("noReadings");
+    expect(writesTo(exhaust)).toEqual([0]);
+    expect(h.journal).toHaveBeenCalledWith(
+      "defaults",
+      expect.objectContaining({ cause: "takeover" }),
+      expect.any(Date),
+    );
+  });
+
+  it("keeps a manual change until it enters the safe state, then writes the default again", async () => {
+    const { h, runner, writesTo } = setUp([{ entityId: exhaust, position: 0 }]);
+    await runner.tick();
+    // An automation closes the exhaust while automatic control runs.
+    h.positions.set(exhaust, 90);
+    h.advance(10);
+    expect(await runner.tick()).toBeNull();
+    expect(writesTo(exhaust)).toEqual([0]);
+
+    h.co2.set("sensor.obyvak_co2", null);
+    h.advance(10);
+    expect(await runner.tick()).toBe("noReadings");
+    expect(writesTo(exhaust)).toEqual([0, 0]);
+    expect(h.journal).toHaveBeenCalledWith(
+      "defaults",
+      { cause: "safeState", valves: [{ entityId: exhaust, from: 90, to: 0 }] },
+      expect.any(Date),
+    );
+
+    // Staying in the safe state does not write it again.
+    h.positions.set(exhaust, 90);
+    h.advance(10);
+    await runner.tick();
+    expect(writesTo(exhaust)).toEqual([0, 0]);
+  });
+
+  it("writes a changed default on the next tick, and moves nothing for a cleared one", async () => {
+    const defaults = [{ entityId: exhaust, position: 75 }];
+    const { h, runner, writesTo } = setUp(defaults);
+    await runner.tick();
+    h.positions.set(upstairs, 30);
+
+    defaults.push({ entityId: upstairs, position: 75 });
+    runner.valveDefaultChanged(upstairs);
+    // Changing one default does not put back another valve someone moved.
+    h.positions.set(exhaust, 0);
+    await runner.tick();
+    expect(writesTo(upstairs)).toEqual([75]);
+    expect(writesTo(exhaust)).toEqual([]);
+    expect(h.journal).toHaveBeenCalledWith(
+      "defaults",
+      { cause: "changed", valves: [{ entityId: upstairs, from: 30, to: 75 }] },
+      expect.any(Date),
+    );
+
+    defaults.splice(1, 1);
+    runner.valveDefaultChanged(upstairs);
+    h.positions.set(upstairs, 0);
+    await runner.tick();
+    expect(writesTo(upstairs)).toEqual([75]);
+  });
+
+  it("ignores a changed default while it is not active", async () => {
+    const { runner, writesTo } = setUp([{ entityId: exhaust, position: 75 }]);
+    runner.valveDefaultChanged(exhaust);
+    expect(writesTo(exhaust)).toEqual([]);
+  });
+
+  it("retries a failed write on the next ticks and logs it once", async () => {
+    const { h, runner, logger, writesTo } = setUp([{ entityId: exhaust, position: 0 }]);
+    let failures = 2;
+    h.valves.setValue.mockImplementation(async (entityId: string, value: number) => {
+      if (entityId === exhaust && failures-- > 0) throw new Error("Home Assistant unavailable");
+      h.positions.set(entityId, value);
+      return { entity_id: entityId, state: String(value), attributes: {} };
+    });
+    for (let tick = 0; tick < 4; tick += 1) {
+      await runner.tick();
+      h.advance(10);
+    }
+    expect(writesTo(exhaust)).toEqual([0, 0, 0]);
+    expect(h.positions.get(exhaust)).toBe(0);
+    const failuresLogged = logger.error.mock.calls.filter(
+      ([, message]) => message === "Automatic control: could not write a valve's default position",
+    );
+    expect(failuresLogged).toHaveLength(1);
+  });
+
+  it("drops a valve Home Assistant does not know", async () => {
+    const { UnknownValveError } = await import("../../../src/shared/errors/apiErrors.js");
+    const { h, runner, writesTo } = setUp([{ entityId: "number.luftator_gone", position: 0 }]);
+    h.valves.setValue.mockImplementation(async (entityId: string) => {
+      throw new UnknownValveError(entityId);
+    });
+    await runner.tick();
+    await runner.tick();
+    expect(writesTo("number.luftator_gone")).toEqual([0]);
+  });
+
+  it("stops writing defaults once another source takes over", async () => {
+    const { h, runner, writesTo } = setUp([
+      { entityId: exhaust, position: 0 },
+      { entityId: upstairs, position: 75 },
+    ]);
+    h.valves.setValue.mockImplementationOnce(async (entityId: string, value: number) => {
+      runner.deactivate("boost");
+      return { entity_id: entityId, state: String(value), attributes: {} };
+    });
+    await runner.tick();
+    expect(writesTo(exhaust)).toEqual([0]);
+    expect(writesTo(upstairs)).toEqual([]);
+    expect(h.hru.writeValues).not.toHaveBeenCalled();
+  });
+
+  it("writes them again on the next takeover", async () => {
+    const { h, runner, writesTo } = setUp([{ entityId: exhaust, position: 0 }]);
+    await runner.tick();
+    runner.deactivate("boost");
+    // The boost closes the exhaust.
+    h.positions.set(exhaust, 90);
+    await runner.tick();
+    expect(writesTo(exhaust)).toEqual([0, 0]);
+  });
+});

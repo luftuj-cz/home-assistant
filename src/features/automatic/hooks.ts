@@ -12,6 +12,7 @@ export const automaticKeys = {
   status: ["automatic", "status"] as const,
   journal: ["automatic", "journal"] as const,
   rooms: ["automatic", "rooms"] as const,
+  valveDefaults: ["automatic", "valveDefaults"] as const,
   parameters: ["automatic", "parameters"] as const,
   candidates: ["automatic", "candidates"] as const,
   samples: (hours: number) => ["automatic", "samples", hours] as const,
@@ -58,6 +59,10 @@ export function useSensorCandidates(enabled: boolean) {
     // The picker shows live values; fresh enough while a dialog is open.
     refetchInterval: enabled ? 15_000 : false,
   });
+}
+
+export function useValveDefaults() {
+  return useQuery({ queryKey: automaticKeys.valveDefaults, queryFn: api.fetchValveDefaults });
 }
 
 export function useParameters() {
@@ -121,6 +126,29 @@ export function useSaveParameters() {
       notify({
         variant: "error",
         title: t("automatic.parameters.saveFailed"),
+        message: translateApiError(error, t),
+      });
+    },
+  });
+}
+
+/** Sets a valve's default position, or clears it with `position: null`. */
+export function useSaveValveDefault() {
+  const { t } = useTranslation();
+  const invalidate = useInvalidateAutomatic();
+  return useMutation({
+    mutationFn: ({ entityId, position }: { entityId: string; position: number | null }) =>
+      position === null
+        ? api.clearValveDefault(entityId)
+        : api.setValveDefault(entityId, position).then(() => undefined),
+    onSuccess: () => {
+      invalidate();
+      notify({ variant: "success", message: t("automatic.valveDefaults.saved") });
+    },
+    onError: (error) => {
+      notify({
+        variant: "error",
+        title: t("automatic.valveDefaults.saveFailed"),
         message: translateApiError(error, t),
       });
     },

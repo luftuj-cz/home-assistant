@@ -34,6 +34,20 @@ export const samplesQuerySchema = z.object({
   hours: z.coerce.number().min(0.5).max(168).default(24),
 });
 
+/** A valve's Home Assistant entity id, as in the path of a default position. */
+export const valveDefaultParamsSchema = z.object({
+  entityId: z
+    .string()
+    .regex(/^[a-z0-9_]+\.[a-z0-9_]+$/, "entityId must be a Home Assistant entity id"),
+});
+
+/** A default position in degrees: 0 open, 90 closed. */
+export const valveDefaultInputSchema = z.object({
+  position: z.number().int().min(0).max(90),
+});
+
 export type RoomIdParams = z.infer<typeof roomIdParamsSchema>;
 export type RoomGroupParams = z.infer<typeof roomGroupParamsSchema>;
 export type RoomInputBody = z.infer<typeof roomInputSchema>;
+export type ValveDefaultParams = z.infer<typeof valveDefaultParamsSchema>;
+export type ValveDefaultInputBody = z.infer<typeof valveDefaultInputSchema>;

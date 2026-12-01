@@ -206,6 +206,7 @@ app.use(
         })
         .then(() => timelineScheduler.executeScheduledEvent());
     },
+    onValveDefaultChanged: (entityId) => automaticRunner.valveDefaultChanged(entityId),
     onParametersChanged: () => automaticRunner.parametersChanged(),
     powerScale: () => automaticRunner.currentScale(),
     status: () => automaticRunner.status(),

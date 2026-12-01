@@ -15,6 +15,7 @@ export type JournalKind =
   | "cannotRun"
   | "branch"
   | "valves"
+  | "defaults"
   | "power"
   | "parameters"
   | "rooms";

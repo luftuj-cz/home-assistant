@@ -1412,7 +1412,7 @@
       "starting": "Rozbíhá se",
       "running": "Běží",
       "inactiveBecause": "Teď neběží, platí: {{source}}.",
-      "safeState": "Platí bezpečný stav: jednotka na minimu, klapky beze změny.",
+      "safeState": "Platí bezpečný stav: jednotka na minimu, klapky s výchozí polohou nastavené do ní, ostatní beze změny.",
       "loadFailed": "Stav automatiky se nepodařilo načíst.",
       "branch": "Rozhodnutí",
       "power": "Výkon (0–10)",
@@ -1459,7 +1459,7 @@
     "rooms": {
       "legend": "Místnosti",
       "title": "Místnosti automatiky",
-      "description": "Místnost potřebuje aspoň jedno čidlo CO₂ a aspoň jednu přívodní klapku. Nenastavené místnosti a klapky mimo místnosti automatika nechává být.",
+      "description": "Místnost potřebuje aspoň jedno čidlo CO₂ a aspoň jednu přívodní klapku. Nenastavené místnosti a klapky mimo místnosti automatika neřídí, výchozí polohu jim můžete nastavit níže.",
       "add": "Přidat místnost",
       "loadFailed": "Místnosti se nepodařilo načíst.",
       "empty": "Zatím žádné místnosti",
@@ -1498,6 +1498,30 @@
       "pickValves": "Vyberte klapky",
       "addGroup": "Přidat klapky ze skupiny",
       "pickGroup": "Vyberte skupinu"
+    },
+    "valveDefaults": {
+      "legend": "Klapky mimo místnosti",
+      "title": "Výchozí polohy klapek",
+      "description": "Odtahy a klapky mimo nastavené místnosti automatika neřídí. Když jim nastavíte výchozí polohu, automatika je do ní nastaví při převzetí řízení (start, konec manuálního režimu nebo vlastního plánu) a při přechodu do bezpečného režimu. Mezitím je můžete ovládat ručně.",
+      "loadFailed": "Klapky se nepodařilo načíst.",
+      "empty": "Žádné klapky mimo místnosti",
+      "emptyDescription": "Všechny klapky patří do nastavených místností.",
+      "keep": "Neměnit",
+      "position": "{{position}}°",
+      "edit": "Upravit výchozí polohu klapky {{name}}",
+      "dialogTitle": "Výchozí poloha klapky",
+      "dialogDescription": "Poloha, do které automatika klapku nastaví při převzetí řízení a v bezpečném režimu. Mezitím s klapkou nehýbe.",
+      "options": {
+        "keep": "Neměnit",
+        "keepDescription": "Automatika s klapkou nehýbe.",
+        "open": "Otevřená (0°)",
+        "openDescription": "Například odtahy, které mají být při automatice otevřené.",
+        "custom": "Vlastní poloha",
+        "customDescription": "Například nepoužívaná místnost přivřená na 75°."
+      },
+      "positionLabel": "Poloha",
+      "saved": "Výchozí poloha je uložená.",
+      "saveFailed": "Výchozí polohu se nepodařilo uložit"
     },
     "parameters": {
       "legend": "Parametry",
@@ -1589,12 +1613,18 @@
         "deleted": "smazána místnost",
         "groupAdded": "do místnosti {{name}} přidána skupina"
       },
+      "defaultsCauses": {
+        "takeover": "převzetí řízení",
+        "safeState": "bezpečný režim",
+        "changed": "změna nastavení"
+      },
       "kinds": {
         "start": "Start",
         "stop": "Konec",
         "cannotRun": "Nemůže běžet",
         "branch": "Rozhodnutí",
         "valves": "Klapky",
+        "defaults": "Výchozí polohy",
         "power": "Výkon",
         "parameters": "Parametry změněny",
         "rooms": "Místnosti"
