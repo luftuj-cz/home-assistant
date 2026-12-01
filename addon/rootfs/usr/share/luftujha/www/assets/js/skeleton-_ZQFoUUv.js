@@ -1,0 +1,1 @@
+import{k as e}from"./useMediaQuery-B2aPNWKX.js";import{y as t}from"./tanstack-BDljDb2W.js";var n=t();function r({className:t,...r}){return(0,n.jsx)(`div`,{"data-slot":`skeleton`,"aria-hidden":`true`,className:e(`h-4 w-full animate-skeleton rounded-sm bg-muted`,t),...r})}export{r as t};

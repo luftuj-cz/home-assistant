@@ -1,0 +1,1 @@
+import{n as e}from"./tanstack-BDljDb2W.js";import{p as t}from"./seasonsApi-D2rmT6QW.js";function n(n){return e({queryKey:[`custom-timelines`,n??`current`],queryFn:()=>t(n),refetchInterval:3e4})}export{n as t};

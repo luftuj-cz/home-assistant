@@ -1,0 +1,1 @@
+function e(e,t,n){return n(t?e?`dashboard.unitPanel.yes`:`dashboard.unitPanel.no`:e?`dashboard.unitPanel.on`:`dashboard.unitPanel.off`)}export{e as t};
